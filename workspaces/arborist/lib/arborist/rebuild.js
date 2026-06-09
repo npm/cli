@@ -202,10 +202,17 @@ module.exports = cls => class Builder extends cls {
       // A denied package (allowScripts resolves to `false`) still gets its
       // bins linked; only its lifecycle scripts are skipped, matching
       // --ignore-scripts (npm/cli#9681). --dangerously-allow-all-scripts
-      // bypasses the gate.
+      // bypasses the gate, and workspaces are owner-managed.
+      //
+      // Checked on node.target, not the Link: a Link's `resolved` is
+      // node_modules-relative (`file:../../dep`) so it can't match a
+      // project-root-relative policy key; the target carries the realpath
+      // and link specs that script-allowed.js matches on (npm/cli#9498).
+      // For non-links node.target === node, so registry deps are unaffected.
       const scriptsDenied =
         !this.options.dangerouslyAllowAllScripts &&
-        isScriptAllowed(node, this.options.allowScripts) === false
+        !node.isWorkspace &&
+        isScriptAllowed(node.target, this.options.allowScripts) === false
       for (const [key, has] of Object.entries(tests)) {
         if (!has) {
           continue
