@@ -4959,6 +4959,78 @@ t.test('circular peer back-off does not crash when node is detached mid-resoluti
     'backs off to plugin@1.0.0 to satisfy the optional peer instead of crashing')
 })
 
+t.test('placing or replacing a dep keeps store targets that links still point to (#5687)', async t => {
+  // pnpm layout: a links into the store, and its dep b@2 is a sibling link to another store dir.
+  // A link target has no edgesIn, so placing b@1 at the root used to prune the b@2 store copy,
+  // and replacing a root link to it removed it outright, leaving a's link to b with a null target.
+  const pnpmTree = (t, rootDeps, aDeps) => t.testdir({
+    'package.json': JSON.stringify({ name: 'test-5687', version: '1.0.0', dependencies: rootDeps }),
+    node_modules: {
+      a: t.fixture('symlink', '.pnpm/a@1.0.0/node_modules/a'),
+      ...(rootDeps.b && { b: t.fixture('symlink', '.pnpm/b@2.0.0/node_modules/b') }),
+      '.pnpm': {
+        'a@1.0.0': {
+          node_modules: {
+            a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0', dependencies: aDeps }) },
+            b: t.fixture('symlink', '../../b@2.0.0/node_modules/b'),
+          },
+        },
+        'b@2.0.0': {
+          node_modules: {
+            b: { 'package.json': JSON.stringify({ name: 'b', version: '2.0.0', dependencies: { c: '^1.0.0' } }) },
+            c: t.fixture('symlink', '../../c@1.0.0/node_modules/c'),
+          },
+        },
+        'c@1.0.0': {
+          node_modules: { c: { 'package.json': JSON.stringify({ name: 'c', version: '1.0.0' }) } },
+        },
+      },
+    },
+  })
+  const mockB = registry => registry.package({
+    manifest: registry.manifest({
+      name: 'b',
+      packuments: [
+        registry.packument({ name: 'b', version: '1.0.0' }),
+        registry.packument({ name: 'b', version: '2.0.0' }),
+      ],
+    }),
+  })
+  const checkStoreLink = (t, tree) => {
+    const link = tree.inventory.get('node_modules/.pnpm/a@1.0.0/node_modules/b')
+    t.equal(link.target, tree.inventory.get('node_modules/.pnpm/b@2.0.0/node_modules/b'),
+      'the store link to b@2 keeps its target')
+    t.equal(tree.inventory.get('node_modules/.pnpm/a@1.0.0/node_modules/a').edgesOut.get('b').valid, true,
+      'a still resolves b@^2 through its link')
+  }
+
+  await t.test('b@1 is placed at the root for a missing dep of a', async t => {
+    // a's link to b is already queued by then, so #resolveLinks crashed reading isDescendantOf
+    const registry = createRegistry(t, false)
+    await registry.package({
+      manifest: registry.manifest({
+        name: 'd',
+        packuments: [registry.packument({ name: 'd', version: '1.0.0', dependencies: { b: '^1.0.0' } })],
+      }),
+    })
+    await mockB(registry)
+    const tree = await buildIdeal(pnpmTree(t, { a: '1.0.0' }, { b: '^2.0.0', d: '^1.0.0' }))
+    t.equal(tree.children.get('d').version, '1.0.0', 'missing d is placed at the root')
+    t.equal(tree.children.get('b').version, '1.0.0', 'b@1 is placed at the root for d')
+    checkStoreLink(t, tree)
+  })
+
+  await t.test('b@1 replaces the root link to the shared b@2 store copy', async t => {
+    const registry = createRegistry(t, false)
+    await mockB(registry)
+    const path = pnpmTree(t, { a: '1.0.0', b: '^2.0.0' }, { b: '^2.0.0' })
+    const tree = await buildIdeal(path, { add: ['b@1.0.0'] })
+    t.equal(tree.children.get('b').isLink, false, 'the root link to b is replaced')
+    t.equal(tree.children.get('b').version, '1.0.0', 'by b@1')
+    checkStoreLink(t, tree)
+  })
+})
+
 t.test('does not fetch packuments for peerOptional deps that will not be installed', async t => {
   const registry = createRegistry(t, false)
 
