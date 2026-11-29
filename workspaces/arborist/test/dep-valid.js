@@ -284,6 +284,29 @@ t.test('git tag/branch change detected via lockfile committish', t => {
     mkRequestor({ dependencies: { repo: 'npm/repo#v1.0.0' } })),
   'changed tag must be re-resolved')
 
+  t.ok(depValid({
+    ...child,
+    package: { ...child.package, _from: 'github:npm/repo#v2.0.0' },
+  }, 'npm/repo#v2.0.0', null,
+  mkRequestor({ dependencies: { repo: 'npm/repo#v1.0.0' } })),
+  'freshly resolved tag satisfies the request before the lockfile is saved')
+
+  t.notOk(depValid({
+    ...child,
+    package: { ...child.package, _from: 'github:npm/repo#v1.0.0' },
+  }, 'npm/repo#v2.0.0', null,
+  mkRequestor({ dependencies: { repo: 'npm/repo#v1.0.0' } })),
+  'manifest for the old tag still needs to be re-resolved')
+
+  for (const from of ['repo@1.0.0', 'invalid spec with spaces']) {
+    t.notOk(depValid({
+      ...child,
+      package: { ...child.package, _from: from },
+    }, 'npm/repo#v2.0.0', null,
+    mkRequestor({ dependencies: { repo: 'npm/repo#v1.0.0' } })),
+    'unusable manifest metadata falls back to the locked ref')
+  }
+
   t.notOk(depValid(child, 'npm/repo#other', null,
     mkRequestor({ devDependencies: { repo: 'npm/repo#main' } })),
   'changed branch in devDependencies must be re-resolved')
