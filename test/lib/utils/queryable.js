@@ -1002,3 +1002,11 @@ t.test('forbidden keys', async t => {
     'Object.prototype must not be polluted by any forbidden-key attempt'
   )
 })
+
+t.test('query a nested property through a nullish intermediate value', async t => {
+  const q = new Queryable({ foo: null, bar: undefined })
+  t.equal(q.query('foo.baz'), undefined,
+    'should return undefined instead of throwing when an intermediate value is null')
+  t.equal(q.query('bar.baz'), undefined,
+    'should return undefined instead of throwing when an intermediate value is undefined')
+})
