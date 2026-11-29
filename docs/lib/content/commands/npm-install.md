@@ -385,7 +385,7 @@ A
 Because B's D@1 will be installed in the top-level, C now has to install D@2 privately for itself.
 This algorithm is deterministic, but different trees may be produced if two dependencies are requested for installation in a different order.
 
-See [folders](/configuring-npm/folders) for a more detailed description of the specific folder structures that npm creates.
+See [folder](/configuring-npm/folders) for a more detailed description of the specific folder structures that npm creates.
 
 ### See Also
 
