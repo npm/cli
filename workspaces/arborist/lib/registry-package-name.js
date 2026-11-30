@@ -42,7 +42,7 @@ const getRegistryPackageNames = (node) => {
       aliases.add(name)
     }
     // Ordinary peers constrain the installed slot, not an alias's target.
-    // An explicit peer alias still selects a target and must agree.
+    // An explicit peer alias still selects a target whose registry must agree.
     if (edge.peer && spec.type !== 'alias') {
       peerNames.add(name)
     } else {
@@ -54,10 +54,10 @@ const getRegistryPackageNames = (node) => {
   }
 
   // Root/workspace selections take precedence over ordinary transitive
-  // requirements. Explicit aliases must agree; the caller checks whether
-  // different selected names share a registry under the current options.
+  // requirements. Retain every explicit alias target so the caller can require
+  // all selected names to share a registry under the current options.
   const selectedNames = rootNames.size ? rootNames : names.size ? names : peerNames
-  if (!selectedNames.size || aliases.size > 1) {
+  if (!selectedNames.size) {
     return null
   }
   return new Set([...selectedNames, ...aliases])

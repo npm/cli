@@ -84,16 +84,14 @@ t.test('returns the original URL when replacement does not apply', t => {
 })
 
 t.test('rewrites but does not exempt non-registry remote dependencies', t => {
-  const node = {
-    name: 'example',
-    resolved: 'https://remote.example.com/npm/b/example-1.0.0.tgz',
-    isRegistryDependency: false,
-  }
+  const resolved = 'https://remote.example.com/npm/b/example-1.0.0.tgz'
+  const node = registryNode(resolved, { spec: resolved })
   const options = {
     registry: 'https://mirror.example.com/npm/a',
     replaceRegistryHost: 'https://remote.example.com/npm/b',
   }
 
+  t.ok(node.root.edgesOut.get(node.name).valid, 'remote dependency declaration is valid')
   t.equal(
     registryResolved(node.resolved, options),
     'https://mirror.example.com/npm/a/example-1.0.0.tgz'
@@ -284,7 +282,23 @@ t.test('bundle status is checked once per registry lookup', t => {
   t.end()
 })
 
-t.test('conflicting alias declarations cannot grant an exemption', t => {
+t.test('different alias targets can share the default registry', t => {
+  const node = registryNode('https://default.example.com/first-1.0.0.tgz', {
+    name: 'alias',
+    spec: 'npm:first@1',
+    packageName: 'first',
+  })
+  new Node({
+    parent: node.root,
+    name: 'consumer',
+    pkg: { name: 'consumer', version: '1.0.0', dependencies: { alias: 'npm:second@1' } },
+  })
+  t.ok([...node.edgesIn].every(edge => edge.valid), 'both explicit alias declarations are valid')
+  t.equal(isRegistryResolvedTarball(node, aliasOptions), true)
+  t.end()
+})
+
+t.test('different alias targets require the same registry origin and path', t => {
   const node = registryNode('https://private.example.com/pkg-1.0.0.tgz', {
     name: 'alias',
     spec: 'npm:@private/pkg@1',
@@ -296,10 +310,23 @@ t.test('conflicting alias declarations cannot grant an exemption', t => {
     pkg: { name: 'consumer', version: '1.0.0', dependencies: { alias: 'npm:@other/pkg@1' } },
   })
   t.ok([...node.edgesIn].every(edge => edge.valid), 'both explicit alias declarations are valid')
-  t.equal(isRegistryResolvedTarball(node, {
+  const options = {
     ...aliasOptions,
     '@other:registry': aliasOptions['@private:registry'],
-  }), false, 'conflicting explicit alias targets remain blocked even on the same registry')
+  }
+  const store = { resolved: node.resolved, edgesIn: new Set() }
+  carryRegistryPackageNames(node, store)
+  for (const candidate of [node, store]) {
+    t.equal(isRegistryResolvedTarball(candidate, options), true, 'allows the shared registry')
+    t.equal(isRegistryResolvedTarball(candidate, {
+      ...options,
+      '@other:registry': 'https://other.example.com/',
+    }), false, 'different registry origins cannot share an exemption')
+    t.equal(isRegistryResolvedTarball(candidate, {
+      ...options,
+      '@other:registry': 'https://private.example.com/npm/',
+    }), false, 'different registry paths cannot share an exemption')
+  }
   t.end()
 })
 

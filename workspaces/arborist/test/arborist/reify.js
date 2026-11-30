@@ -4260,6 +4260,24 @@ t.test('should preserve exact ranges, missing actual tree', async (t) => {
       })),
       ...['hoisted', 'linked'].flatMap(installStrategy => [
         {
+          title: `different transitive alias targets under ${installStrategy}`,
+          name: 'alias',
+          packageName: 'first',
+          resolved: 'https://default.example.com/first-1.0.0.tgz',
+          dependencies: { a: '1', b: '1' },
+          consumers: { a: { alias: 'npm:first@1' }, b: { alias: 'npm:second@1' } },
+          options: { ...options, installStrategy },
+        },
+        {
+          title: `different root and transitive alias targets under ${installStrategy}`,
+          name: 'alias',
+          packageName: 'first',
+          resolved: 'https://default.example.com/first-1.0.0.tgz',
+          dependencies: { alias: 'npm:first@1', a: '1' },
+          consumers: { a: { alias: 'npm:second@1' } },
+          options: { ...options, installStrategy },
+        },
+        {
           title: `transitive shared alias under ${installStrategy}`,
           name: 'alias',
           packageName: 'target',
