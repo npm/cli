@@ -61,7 +61,14 @@ Once a package is published with a given name and version, that specific name an
 As of `npm@5`, both a sha1sum and an integrity field with a sha512sum of the tarball will be submitted to the registry during publication.
 Subsequent installs will use the strongest supported algorithm to verify downloads.
 
-Similar to `--dry-run` see [`npm pack`](/commands/npm-pack), which figures out the files to be included and packs them into a tarball to be uploaded to the registry.
+### Dry run
+
+`npm publish --dry-run` skips the upload and can still read package metadata from the registry to check published versions.
+The dry run can fail if the selected registry already has that version.
+
+`publishConfig.registry` in [`package.json`](/configuring-npm/package-json#publishconfig) can override the configured default registry.
+An explicit `--registry` flag takes precedence over that `publishConfig` setting.
+A scoped package can use the registry configured for its [scope](/using-npm/scope).
 
 ### Files included in package
 
