@@ -1,7 +1,7 @@
 const t = require('tap')
 const _trashList = Symbol.for('trashList')
 const Arborist = require('../..')
-const { resolve, dirname } = require('node:path')
+const { resolve, dirname, sep, toNamespacedPath } = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
 const fixtures = resolve(__dirname, '../fixtures')
@@ -1041,16 +1041,23 @@ t.test('late strict rollback does not remove the same directory concurrently', a
   const Arborist = t.mock('../../lib/arborist/index.js', {
     'node:fs/promises': {
       ...promises,
+      // Windows mkdir can report a created directory with a \\?\ prefix, a
+      // different spelling of a path rollback also knows without it.
+      mkdir: async (path, options) => {
+        const made = await promises.mkdir(path, options)
+        return made && `${made}${sep}`
+      },
       rm: async (path, options) => {
-        if (active.has(path)) {
+        const key = toNamespacedPath(resolve(path))
+        if (active.has(key)) {
           throw Object.assign(new Error('concurrent removal'), { code: 'EBUSY' })
         }
-        active.add(path)
+        active.add(key)
         try {
           await new Promise(resolve => setImmediate(resolve))
           return await promises.rm(path, options)
         } finally {
-          active.delete(path)
+          active.delete(key)
         }
       },
     },
