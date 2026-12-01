@@ -988,6 +988,64 @@ t.test('strict reify reports invalid manifests for required native dependencies'
   await t.rejects(new Arborist({ path, strictAllowScripts: true, audit: false }).reify(), { code: 'EJSONPARSE' })
 })
 
+t.test('late strict rollback does not remove the same directory concurrently', async t => {
+  const promises = require('node:fs/promises')
+  const pacote = require('pacote')
+  const active = new Set()
+  const Arborist = t.mock('../../lib/arborist/index.js', {
+    'node:fs/promises': {
+      ...promises,
+      rm: async (path, options) => {
+        if (active.has(path)) {
+          throw Object.assign(new Error('concurrent removal'), { code: 'EBUSY' })
+        }
+        active.add(path)
+        try {
+          await new Promise(resolve => setImmediate(resolve))
+          return await promises.rm(path, options)
+        } finally {
+          active.delete(path)
+        }
+      },
+    },
+    pacote: {
+      ...pacote,
+      manifest: async () => ({
+        name: 'dep',
+        version: '2.0.0',
+        _resolved: 'https://registry.npmjs.org/dep/-/dep-2.0.0.tgz',
+        dist: { tarball: 'https://registry.npmjs.org/dep/-/dep-2.0.0.tgz' },
+      }),
+      extract: async (_spec, path) => {
+        await fs.promises.writeFile(resolve(path, 'package.json'), JSON.stringify({ name: 'dep', version: '2.0.0' }))
+        await fs.promises.writeFile(resolve(path, 'binding.gyp'), '{}')
+      },
+    },
+  })
+  const root = { name: 'project', version: '1.0.0', dependencies: { dep: '1.0.0' } }
+  const path = t.testdir({
+    'package.json': JSON.stringify(root),
+    'package-lock.json': JSON.stringify({
+      name: root.name,
+      version: root.version,
+      lockfileVersion: 3,
+      packages: {
+        '': root,
+        'node_modules/dep': {
+          version: '1.0.0', resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+        },
+      },
+    }),
+    node_modules: { dep: {
+      'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
+      'old.txt': 'keep',
+    } },
+  })
+  const arb = new Arborist({ path, strictAllowScripts: true, audit: false })
+  await t.rejects(arb.reify({ add: ['dep@2.0.0'] }), { code: 'ESTRICTALLOWSCRIPTS' })
+  t.equal(fs.readFileSync(resolve(path, 'node_modules/dep/old.txt'), 'utf8'), 'keep')
+})
+
 t.test('late strict rejection restores the previous linked dependency on upgrade', async t => {
   for (const { broken, failRestore, label } of [
     { broken: false, label: 'previous link is valid' },

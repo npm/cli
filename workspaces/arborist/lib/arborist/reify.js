@@ -658,8 +658,8 @@ module.exports = cls => class Reifier extends cls {
         await rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er]))
       }
     }
-    const targets = [...roots, ...Object.keys(this.#retiredPaths)]
-    const unlinks = targets
+    const targets = new Set([...roots, ...Object.keys(this.#retiredPaths)])
+    const unlinks = [...targets]
       .map(path => rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er])))
     await promiseAllRejectLate(unlinks)
     if (failures.length) {
