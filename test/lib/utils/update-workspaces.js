@@ -21,10 +21,11 @@ t.test('workspace updates reuse a policy resolved before modifying manifests', a
     workspaces: ['a'],
     scriptPolicy: { native: false },
   })
-  t.strictSame(options.allowScripts, { native: false })
+  t.strictSame(options.strictAllowScriptsPolicy, { native: false })
+  t.equal(options.allowScripts, undefined, 'scripts run with the default-mode policy')
 })
 
-t.test('strict workspace updates pass the resolved project script policy to arborist', async t => {
+t.test('strict workspace updates review with the resolved project script policy', async t => {
   let options
   let reifyOptions
   const FakeArborist = function (opts) {
@@ -46,6 +47,7 @@ t.test('strict workspace updates pass the resolved project script policy to arbo
     npm: {},
     workspaces: ['owner'],
   })
-  t.strictSame(options.allowScripts, { native: true })
-  t.strictSame(reifyOptions.allowScripts, { native: true })
+  t.strictSame(options.strictAllowScriptsPolicy, { native: true })
+  t.strictSame(reifyOptions.strictAllowScriptsPolicy, { native: true })
+  t.equal(options.allowScripts, undefined, 'scripts run with the default-mode policy')
 })

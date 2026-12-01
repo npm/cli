@@ -1107,12 +1107,17 @@ t.test('rollbacks', { buffered: false }, t => {
           arb[Symbol.for('moveContents')] = () => Promise.reject(new Error('cannot restore child'))
           return Promise.reject(buildError)
         }
-        const expected = strict ? {
-          code: 'EREIFYROLLBACK',
-          cause: { code: 'ESTRICTALLOWSCRIPTS' },
-          errors: [{ message: 'cannot restore child' }],
-        } : { message: 'cannot restore child' }
-        await t.rejects(arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }), expected)
+        if (strict) {
+          const error = await arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }).catch(er => er)
+          t.match(error, { code: 'EREIFYROLLBACK', cause: { code: 'ESTRICTALLOWSCRIPTS' } })
+          t.ok(error.errors.length > 1, 'every child that could not be moved back is reported')
+          for (const failure of error.errors) {
+            t.match(failure, { message: /^Failed to restore /, cause: { message: 'cannot restore child' } })
+          }
+        } else {
+          await t.rejects(arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }),
+            { message: 'cannot restore child' })
+        }
       })
     }
   })

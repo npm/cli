@@ -79,7 +79,7 @@ const getInstallScripts = async (node) => {
     } catch (er) {
       missing = er.code === 'ENOENT' || er.code === 'ENOTDIR'
     }
-    if (missing || (content && (content.version !== pkg.version || content.gypfile === false))) {
+    if (missing || (content && content.version !== pkg.version)) {
       isGyp = false
     }
   }

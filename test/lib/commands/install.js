@@ -711,48 +711,65 @@ t.test('strict install restores the previous dependency when an upgrade discover
   t.strictSame(JSON.parse(fs.readFileSync(path.join(npm.localPrefix, 'package-lock.json'), 'utf8')), lock)
 })
 
-t.test('strict install honors gypfile false discovered in the tarball', async t => {
+t.test('strict install reports a native build that default mode would run', async t => {
   for (const strategy of ['hoisted', 'linked']) {
-    await t.test(strategy, async t => {
-      const lifecycleRuns = []
-      const { npm, registry } = await loadMockNpm(t, {
-        config: ({ home, globalPrefix }) => ({
-          audit: false,
-          fund: false,
-          'strict-allow-scripts': true,
-          'install-strategy': strategy,
-          userconfig: path.join(home, '.npmrc'),
-          globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
-        }),
-        mocks: {
-          '@npmcli/run-script': async opts => {
-            lifecycleRuns.push(opts.event)
-            return { code: 0, signal: null }
+    for (const approved of [false, true]) {
+      await t.test(`${strategy}, ${approved ? 'approved' : 'unreviewed'}`, async t => {
+        const runs = []
+        const runScript = async opts => {
+          if (opts.pkg?.name === 'native-addon') {
+            runs.push(opts.event)
+          }
+          return { code: 0, signal: null }
+        }
+        const { npm, registry } = await loadMockNpm(t, {
+          config: ({ home, globalPrefix }) => ({
+            audit: false,
+            fund: false,
+            'strict-allow-scripts': true,
+            'install-strategy': strategy,
+            userconfig: path.join(home, '.npmrc'),
+            globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+          }),
+          mocks: {
+            '@npmcli/run-script': runScript,
+            '@npmcli/arborist': tmock(t, '{ROOT}/workspaces/arborist/lib/arborist/index.js', {
+              '@npmcli/run-script': runScript,
+            }),
           },
-        },
-        prefixDir: {
-          'package.json': JSON.stringify({ name: 'project', version: '1.0.0' }),
-          native: {
-            'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0', gypfile: false }),
-            'binding.gyp': '{}',
+          prefixDir: {
+            'package.json': JSON.stringify({
+              name: 'project',
+              version: '1.0.0',
+              ...(approved ? { allowScripts: { 'native-addon': true } } : {}),
+            }),
+            // the registry metadata does not record this tarball's gypfile: false,
+            // so default mode infers node-gyp rebuild and would run it if approved
+            native: {
+              'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0', gypfile: false }),
+              'binding.gyp': '{}',
+            },
           },
-        },
-      })
-      const manifest = registry.manifest({ name: 'native-addon' })
-      await registry.package({ manifest })
-      await registry.tarball({
-        manifest: manifest.versions['1.0.0'],
-        tarball: path.join(npm.localPrefix, 'native'),
-      })
+        })
+        const manifest = registry.manifest({ name: 'native-addon' })
+        await registry.package({ manifest })
+        await registry.tarball({
+          manifest: manifest.versions['1.0.0'],
+          tarball: path.join(npm.localPrefix, 'native'),
+        })
 
-      await t.resolves(npm.exec('install', ['native-addon']))
-      t.strictSame(lifecycleRuns, [], 'no root lifecycle script was dispatched')
-      t.ok(fs.existsSync(path.join(npm.localPrefix, 'node_modules/native-addon/binding.gyp')))
-      await t.resolves(npm.exec('install', []), 'a repeat install also honors gypfile false')
-      t.strictSame(lifecycleRuns, [
-        'preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare',
-      ], 'only the root lifecycle was dispatched on the repeat install')
-    })
+        if (approved) {
+          await t.resolves(npm.exec('install', ['native-addon']))
+          t.strictSame(runs, ['install'], 'the approved build runs as it does in default mode')
+        } else {
+          await t.rejects(npm.exec('install', ['native-addon']), {
+            code: 'ESTRICTALLOWSCRIPTS',
+            message: /native-addon@1\.0\.0 \(install: node-gyp rebuild\)/,
+          })
+          t.strictSame(runs, [], 'the unreviewed build did not run')
+        }
+      })
+    }
   }
 })
 

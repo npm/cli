@@ -66,7 +66,7 @@ t.test('workspace init rejects invalid strict policy before creating files', asy
 t.test('workspace init uses a policy created by root initialization', async t => {
   let policy
   const FakeArborist = function (opts) {
-    policy = opts.allowScripts
+    policy = opts.strictAllowScriptsPolicy
     this.reify = async () => {}
   }
   const { npm } = await mockNpm(t, {

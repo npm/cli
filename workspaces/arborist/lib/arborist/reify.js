@@ -70,16 +70,11 @@ const _resolvedAdd = Symbol.for('resolvedAdd')
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
 
 // List each failure so the CLI shows which paths still need attention.
-const strictRollbackError = (errors, cause) => {
-  const failures = Array.isArray(errors) ? errors : [errors]
-  const details = failures.map(failure =>
-    `  ${failure.message}${failure.cause?.message ? `: ${failure.cause.message}` : ''}`)
-  return Object.assign(new global.AggregateError(failures, [
-    'Failed to restore the previous installation:',
-    ...details,
-    'Fix these errors, then run the install again to repair node_modules.',
-  ].join('\n'), { cause }), { code: 'EREIFYROLLBACK' })
-}
+const strictRollbackError = (failures, cause) => Object.assign(new global.AggregateError(failures, [
+  'Failed to restore the previous installation:',
+  ...failures.map(failure => `  ${failure.message}: ${failure.cause.message}`),
+  'Fix these errors, then run the install again to repair node_modules.',
+].join('\n'), { cause }), { code: 'EREIFYROLLBACK' })
 
 module.exports = cls => class Reifier extends cls {
   #bundleMissing = new Set() // child nodes we'd EXPECT to be included in a bundle, but aren't
@@ -588,15 +583,15 @@ module.exports = cls => class Reifier extends cls {
   [_rollbackRetireShallowNodes] (er, failures = []) {
     const timeEnd = time.start('reify:rollback:retireShallow')
     const moves = this.#retiredPaths
+    // keep restoring after a failure; strict rejections report every path
+    // that could not be restored, other errors keep ignoring them
     const movePromises = Object.entries(moves)
-      .map(([from, to]) => this[_renamePath](to, from))
-    return promiseAllRejectLate(movePromises)
-      // preserve the strict error unless restoring the previous install failed
-      .catch(rollbackError => {
+      .map(([from, to]) => this[_renamePath](to, from).catch(cause => {
         if (er?.code === 'ESTRICTALLOWSCRIPTS') {
-          failures.push(rollbackError)
+          failures.push(new Error(`Failed to restore ${from}`, { cause }))
         }
-      })
+      }))
+    return Promise.all(movePromises)
       .then(timeEnd)
       .then(() => {
         if (failures.length) {
@@ -1449,21 +1444,26 @@ module.exports = cls => class Reifier extends cls {
     const moves = this.#retiredPaths
     // flip the mapping around to go back
     const realFolders = new Map(Object.entries(moves).map(([k, v]) => [v, k]))
+    const strict = er?.code === 'ESTRICTALLOWSCRIPTS'
+    const failures = []
     const promises = Object.entries(this.#retiredUnchanged)
       .map(([retireFolder, nodes]) => promiseAllRejectLate(nodes.map(node => {
         const realFolder = realFolders.get(retireFolder)
         const rel = relative(realFolder, node.path)
         const fromPath = resolve(retireFolder, rel)
-        return this[_moveContents]({ ...node, path: fromPath }, node.path)
+        const moved = this[_moveContents]({ ...node, path: fromPath }, node.path)
+        // strict rejections report every child that could not be moved back
+        return strict ? moved.catch(cause => {
+          failures.push(new Error(`Failed to restore ${node.path}`, { cause }))
+        }) : moved
       })))
     return promiseAllRejectLate(promises)
-      .catch(rollbackError => {
-        if (er?.code === 'ESTRICTALLOWSCRIPTS') {
-          throw strictRollbackError(rollbackError, er)
+      .then(() => {
+        if (failures.length) {
+          throw strictRollbackError(failures, er)
         }
-        throw rollbackError
+        return this[_rollbackCreateSparseTree](er)
       })
-      .then(() => this[_rollbackCreateSparseTree](er))
   }
 
   [_build] () {

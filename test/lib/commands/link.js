@@ -562,7 +562,7 @@ t.test('test linked installed as symlinks', async t => {
   t.matchSnapshot(await printLinks(), 'linked package should not be installed')
 })
 
-t.test('strict bare link passes owner paths and project policy to arborist', async t => {
+t.test('strict bare link reviews with the project policy and passes owner paths', async t => {
   let opts
   const FakeArborist = function (options) {
     opts = options
@@ -585,7 +585,8 @@ t.test('strict bare link passes owner paths and project policy to arborist', asy
   })
 
   await npm.exec('link', [])
-  t.strictSame(opts.allowScripts, { canvas: true })
+  t.strictSame(opts.strictAllowScriptsPolicy, { canvas: true }, 'strict mode reviews with the project policy')
+  t.strictSame(opts.allowScripts, npm.flatOptions.allowScripts, 'scripts run with the default-mode policy')
   t.strictSame(opts.allowScriptsOwnerPaths, [
     ...new Set([resolve(prefix), fs.realpathSync(prefix)]),
   ])

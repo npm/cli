@@ -11,7 +11,7 @@ const { depth: dfwalk } = require('treeverse')
 const { isNodeGypPackage, defaultGypInstallScript } = require('@npmcli/node-gyp')
 const { promiseRetry } = require('@gar/promise-retry')
 const { log, time } = require('proc-log')
-const { resolve, delimiter, sep } = require('node:path')
+const { resolve, delimiter, dirname } = require('node:path')
 const { isScriptAllowed, trustedDisplay, getPolicySourceKey } = require('../script-allowed.js')
 const { strictAllowScriptsError } = require('../unreviewed-scripts.js')
 
@@ -257,6 +257,10 @@ module.exports = cls => class Builder extends cls {
   }
 
   #checkStrictScripts (nodes, type) {
+    // Some commands run scripts with only the configured allow-scripts list,
+    // so they pass the project policy separately for review. Strict mode then
+    // reports what that policy has not reviewed without changing what runs.
+    const policy = this.options.strictAllowScriptsPolicy ?? this.options.allowScripts
     const unreviewed = []
     const sourceKeys = new Set()
     for (const node of nodes) {
@@ -273,7 +277,7 @@ module.exports = cls => class Builder extends cls {
         : ['preinstall', 'install', 'postinstall']
       const runnable = Object.fromEntries(events.filter(event => scripts[event])
         .map(event => [event, scripts[event]]))
-      if (!Object.keys(runnable).length || isScriptAllowed(target, this.options.allowScripts) !== null) {
+      if (!Object.keys(runnable).length || isScriptAllowed(target, policy) !== null) {
         continue
       }
 
@@ -296,8 +300,24 @@ module.exports = cls => class Builder extends cls {
   }
 
   #isBundledPayload (node) {
-    return node.inBundle || [...this[_bundledPayloadPaths]].some(path =>
-      node.path === path || node.path.startsWith(`${path}${sep}`))
+    if (node.inBundle) {
+      return true
+    }
+    const recorded = this[_bundledPayloadPaths]
+    if (!recorded.size) {
+      return false
+    }
+    // Walk up from the node so each check costs the path depth, not the
+    // number of recorded payloads.
+    let path = node.path
+    while (!recorded.has(path)) {
+      const parent = dirname(path)
+      if (parent === path) {
+        return false
+      }
+      path = parent
+    }
+    return true
   }
 
   async [_checkBins] (node) {
@@ -352,25 +372,10 @@ module.exports = cls => class Builder extends cls {
     // Rebuild node-gyp dependencies lacking an install or preinstall script
     // note that 'scripts' might be missing entirely, and the package may
     // set gypfile:false to avoid this automatic detection.
-    let isGyp = gypfile !== false &&
+    const isGyp = gypfile !== false &&
       !install &&
       !preinstall &&
       await isNodeGypPackage(node.path)
-
-    if (isGyp && this.options.strictAllowScripts &&
-        !this.options.ignoreScripts && !this.options.dangerouslyAllowAllScripts) {
-      if (!node.isWorkspace && isScriptAllowed(node.target, this.options.allowScripts) === false) {
-        isGyp = false
-      } else {
-        // The extracted manifest may opt out with gypfile: false. When it
-        // cannot be read, keep the same detection default mode uses.
-        const content = await PackageJson.normalize(node.path)
-          .then(({ content }) => content, () => null)
-        if (content?.gypfile === false) {
-          isGyp = false
-        }
-      }
-    }
 
     if (bin || preinstall || install || postinstall || prepare || isGyp) {
       if (bin) {

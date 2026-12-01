@@ -119,19 +119,21 @@ const strictPatchFixture = async (t, {
   }
 }
 
-t.test('strict patch commit and rm use the project policy', async t => {
+t.test('strict patch commit and rm run the same scripts as default mode', async t => {
   for (const allow of [true, false]) {
-    await t.test(allow ? 'approved' : 'denied', async t => {
-      const { npm, runs, editDir, patchFile } = await strictPatchFixture(t, {
-        policy: { [DEP_NAME]: allow },
+    for (const strict of [false, true]) {
+      await t.test(`${allow ? 'approved' : 'denied'}, strict=${strict}`, async t => {
+        const { npm, runs, editDir, patchFile } = await strictPatchFixture(t, {
+          policy: { [DEP_NAME]: allow },
+          config: { 'strict-allow-scripts': strict },
+        })
+        await npm.exec('patch', ['commit', editDir])
+        t.ok(fs.existsSync(patchFile), 'patch was committed')
+        await npm.exec('patch', ['rm', DEP_NAME])
+        t.notOk(fs.existsSync(patchFile), 'patch was removed')
+        t.equal(runs.length, 0, 'strict mode reviews with the project policy without running more scripts')
       })
-      await npm.exec('patch', ['commit', editDir])
-      t.ok(fs.existsSync(patchFile), 'patch was committed')
-      t.equal(runs.length, allow ? 1 : 0, 'commit honors the project policy')
-      await npm.exec('patch', ['rm', DEP_NAME])
-      t.notOk(fs.existsSync(patchFile), 'patch was removed')
-      t.equal(runs.length, allow ? 2 : 0, 'removal honors the project policy')
-    })
+    }
   }
 })
 
