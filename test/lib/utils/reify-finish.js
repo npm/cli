@@ -81,8 +81,10 @@ t.test('only omits disconnected orphans from post-install reporting', async t =>
 })
 
 t.test('post-install reporting tolerates a malformed native manifest', async t => {
-  const { npm } = await mockNpm(t, { config: { global: false } })
-  const path = t.testdir({ 'package.json': '{', 'binding.gyp': '{}' })
+  const { npm, other: path } = await mockNpm(t, {
+    config: { global: false },
+    otherDirs: { 'package.json': '{', 'binding.gyp': '{}' },
+  })
   const node = {
     name: 'dep',
     path,
