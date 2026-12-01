@@ -611,8 +611,12 @@ t.test('strict install rejects a node-gyp script discovered after extraction', a
       const lifecycleRuns = []
       const { npm, registry } = await loadMockNpm(t, {
         config: ({ home, globalPrefix }) => ({
-          audit: false, fund: false, 'strict-allow-scripts': true, ...config,
-          userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+          audit: false,
+          fund: false,
+          'strict-allow-scripts': true,
+          ...config,
+          userconfig: path.join(home, '.npmrc'),
+          globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
         }),
         globals: ({ globalPrefix }) => ({ 'process.env.NPM_CONFIG_PREFIX': globalPrefix }),
         mocks: {
@@ -672,8 +676,11 @@ t.test('strict install restores the previous dependency when an upgrade discover
   }
   const { npm, registry } = await loadMockNpm(t, {
     config: ({ home, globalPrefix }) => ({
-      audit: false, fund: false, 'strict-allow-scripts': true,
-      userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+      audit: false,
+      fund: false,
+      'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
     }),
     mocks: {
       '@npmcli/run-script': async opts => {
@@ -709,8 +716,12 @@ t.test('strict install honors gypfile false discovered in the tarball', async t 
       const lifecycleRuns = []
       const { npm, registry } = await loadMockNpm(t, {
         config: ({ home, globalPrefix }) => ({
-          audit: false, fund: false, 'strict-allow-scripts': true, 'install-strategy': strategy,
-          userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+          audit: false,
+          fund: false,
+          'strict-allow-scripts': true,
+          'install-strategy': strategy,
+          userconfig: path.join(home, '.npmrc'),
+          globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
         }),
         mocks: {
           '@npmcli/run-script': async opts => {

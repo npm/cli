@@ -70,7 +70,7 @@ const _resolvedAdd = Symbol.for('resolvedAdd')
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
 
 const strictRollbackError = (errors, cause) => Object.assign(
-  new AggregateError(Array.isArray(errors) ? errors : [errors], 'Failed to restore the previous installation', { cause }),
+  new global.AggregateError(Array.isArray(errors) ? errors : [errors], 'Failed to restore the previous installation', { cause }),
   { code: 'EREIFYROLLBACK' }
 )
 

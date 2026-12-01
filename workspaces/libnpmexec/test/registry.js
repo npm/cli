@@ -26,7 +26,9 @@ t.test('strict exec rejects a node-gyp script discovered after extraction', asyn
     testdir: fixtures,
     mocks: {
       '@npmcli/arborist': Arborist,
-      '../../lib/run-script': async () => { commandRan = true },
+      '../../lib/run-script': async () => {
+        commandRan = true
+      },
     },
   })
   await mockPackage({ registry, path })

@@ -85,10 +85,15 @@ t.test('workspace version rejects invalid strict policy before changing versions
       packages: { a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) } },
     },
     config: ({ home, globalPrefix }) => ({
-      workspaces: true, 'strict-allow-scripts': true, 'allow-scripts': 'native',
-      userconfig: resolve(home, '.npmrc'), globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+      workspaces: true,
+      'strict-allow-scripts': true,
+      'allow-scripts': 'native',
+      userconfig: resolve(home, '.npmrc'),
+      globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
     }),
-    mocks: { libnpmversion: () => { versionCalls++ } },
+    mocks: { libnpmversion: () => {
+      versionCalls++
+    } },
   })
   const manifest = resolve(prefix, 'packages/a/package.json')
   const before = readFileSync(manifest, 'utf8')
@@ -104,9 +109,12 @@ t.test('workspace version does not validate update policy when workspace updates
       packages: { a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) } },
     },
     config: ({ home, globalPrefix }) => ({
-      workspaces: true, 'workspaces-update': false,
-      'strict-allow-scripts': true, 'allow-scripts': 'native',
-      userconfig: resolve(home, '.npmrc'), globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+      workspaces: true,
+      'workspaces-update': false,
+      'strict-allow-scripts': true,
+      'allow-scripts': 'native',
+      userconfig: resolve(home, '.npmrc'),
+      globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
     }),
     mocks: { libnpmversion: () => '1.0.1' },
   })

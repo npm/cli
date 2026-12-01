@@ -69,6 +69,19 @@ t.test('late-error policy keys match non-registry sources without exposing crede
     t.equal(getPolicySourceKey(node({ resolved, isRegistryDependency: false })), null,
       'credentials and remote fragments are never suggested')
   }
+  t.equal(getPolicySourceKey(node({
+    resolved: 'bad name@@@', isRegistryDependency: false,
+  })), null, 'invalid package specifications are not suggested')
+  t.end()
+})
+
+t.test('late-error policy keys reject an invalid parsed remote URL', t => {
+  const mocked = t.mock('../lib/script-allowed.js', {
+    'npm-package-arg': () => ({ type: 'remote' }),
+  })
+  t.equal(mocked.getPolicySourceKey(node({
+    resolved: 'http://[', isRegistryDependency: false,
+  })), null, 'an invalid URL is not suggested')
   t.end()
 })
 

@@ -420,8 +420,11 @@ t.test('ci rejects a node-gyp script discovered after extraction', async t => {
   const lifecycleRuns = []
   const { npm, registry } = await loadMockNpm(t, {
     config: ({ home, globalPrefix }) => ({
-      audit: false, fund: false, 'strict-allow-scripts': true,
-      userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+      audit: false,
+      fund: false,
+      'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
     }),
     mocks: {
       '@npmcli/run-script': async opts => {

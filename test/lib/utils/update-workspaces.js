@@ -16,7 +16,10 @@ t.test('workspace updates reuse a policy resolved before modifying manifests', a
   await updateWorkspaces({
     config: { isDefault: () => true },
     flatOptions: { strictAllowScripts: true, workspacesUpdate: true },
-    localPrefix: '/project', npm: {}, workspaces: ['a'], scriptPolicy: { native: false },
+    localPrefix: '/project',
+    npm: {},
+    workspaces: ['a'],
+    scriptPolicy: { native: false },
   })
   t.strictSame(options.allowScripts, { native: false })
 })
@@ -26,7 +29,9 @@ t.test('strict workspace updates pass the resolved project script policy to arbo
   let reifyOptions
   const FakeArborist = function (opts) {
     options = opts
-    this.reify = async opts => { reifyOptions = opts }
+    this.reify = async reifyOpts => {
+      reifyOptions = reifyOpts
+    }
   }
   const updateWorkspaces = tmock(t, '{LIB}/utils/update-workspaces.js', {
     '@npmcli/arborist': FakeArborist,

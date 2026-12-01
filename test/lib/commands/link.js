@@ -572,7 +572,8 @@ t.test('strict bare link passes owner paths and project policy to arborist', asy
     command: 'link',
     config: ({ home, globalPrefix }) => ({
       'strict-allow-scripts': true,
-      userconfig: join(home, '.npmrc'), globalconfig: join(globalPrefix, 'etc', 'npmrc'),
+      userconfig: join(home, '.npmrc'),
+      globalconfig: join(globalPrefix, 'etc', 'npmrc'),
     }),
     prefixDir: {
       'package.json': JSON.stringify({ name: 'host', version: '1.0.0', allowScripts: { canvas: true } }),
@@ -585,7 +586,9 @@ t.test('strict bare link passes owner paths and project policy to arborist', asy
 
   await npm.exec('link', [])
   t.strictSame(opts.allowScripts, { canvas: true })
-  t.strictSame(opts.allowScriptsOwnerPaths, [...new Set([resolve(prefix), fs.realpathSync(prefix)])])
+  t.strictSame(opts.allowScriptsOwnerPaths, [
+    ...new Set([resolve(prefix), fs.realpathSync(prefix)]),
+  ])
 })
 
 t.test('strict bare link retains both spellings of a symlinked owner path', async t => {
@@ -598,9 +601,11 @@ t.test('strict bare link retains both spellings of a symlinked owner path', asyn
     command: 'link',
     prefixDir: t.fixture('symlink', './other/real-prefix'),
     otherDirs: { 'real-prefix': { 'package.json': JSON.stringify({ name: 'host', version: '1.0.0' }) } },
-    config: ({ prefix, home, globalPrefix }) => ({
-      prefix, 'strict-allow-scripts': true,
-      userconfig: join(home, '.npmrc'), globalconfig: join(globalPrefix, 'etc', 'npmrc'),
+    config: ({ prefix: configPrefix, home, globalPrefix }) => ({
+      prefix: configPrefix,
+      'strict-allow-scripts': true,
+      userconfig: join(home, '.npmrc'),
+      globalconfig: join(globalPrefix, 'etc', 'npmrc'),
     }),
     mocks: {
       '@npmcli/arborist': FakeArborist,
@@ -610,7 +615,9 @@ t.test('strict bare link retains both spellings of a symlinked owner path', asyn
 
   await npm.exec('link', [])
   t.equal(resolve(npm.prefix), resolve(prefix), 'the configured prefix is the symlink')
-  t.strictSame(opts.allowScriptsOwnerPaths, [...new Set([resolve(prefix), fs.realpathSync(prefix)])])
+  t.strictSame(opts.allowScriptsOwnerPaths, [
+    ...new Set([resolve(prefix), fs.realpathSync(prefix)]),
+  ])
 })
 
 t.test('link threads allowScripts policy through to arborist', async t => {

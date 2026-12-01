@@ -280,6 +280,28 @@ t.test('do not link bins for nodes on trash list', async t => {
   t.throws(() => fs.statSync(mkdirp), 'mkdirp bin not linked')
 })
 
+t.test('do not link bins when a preinstall marks a dependency for removal', async t => {
+  const Arborist = t.mock('../../lib/arborist/index.js', {
+    '@npmcli/run-script': async () => {
+      arb[_trashList].add(depPath)
+      return { code: 0, signal: null }
+    },
+  })
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
+    node_modules: { dep: {
+      'package.json': JSON.stringify({
+        name: 'dep', version: '1.0.0', scripts: { preinstall: 'run' }, bin: { dep: 'bin.js' },
+      }),
+      'bin.js': '#!/usr/bin/env node\n',
+    } },
+  })
+  const depPath = resolve(path, 'node_modules/dep')
+  const arb = new Arborist({ path, allowScripts: { dep: true } })
+  await arb.rebuild()
+  t.notOk(fs.existsSync(resolve(path, 'node_modules/.bin/dep')), 'removed dependency has no bin link')
+})
+
 t.test('do not run scripts for nodes on trash list', async t => {
   const path = fixture(t, 'testing-rebuild-bundle-reified')
   const loc = 'node_modules/@isaacs/testing-rebuild-bundle-a/node_modules/@isaacs/testing-rebuild-bundle-b'
@@ -621,6 +643,28 @@ t.test('strict mode honors local dependency approval in both install strategies'
           return { code: 0, signal: null }
         },
       })
+
+      t.test('strict reify reports errors inspecting an existing link', async t => {
+        const promises = require('node:fs/promises')
+        const failure = Object.assign(new Error('cannot inspect link'), { code: 'EACCES' })
+        const Arborist = t.mock('../../lib/arborist/index.js', {
+          'node:fs/promises': {
+            ...promises,
+            lstat: async file => {
+              if (file === link) {
+                throw failure
+              }
+              return promises.lstat(file)
+            },
+          },
+        })
+        const path = t.testdir({
+          'package.json': JSON.stringify({ name: 'project', dependencies: { other: 'file:other' } }),
+          other: { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0' }) },
+        })
+        const link = resolve(path, 'node_modules/other')
+        await t.rejects(new Arborist({ path, strictAllowScripts: true, audit: false }).reify(), failure)
+      })
       const path = t.testdir({
         'package.json': JSON.stringify({ name: 'project', dependencies: { other: 'file:other' } }),
         other: { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0', scripts: { postinstall: 'approved' } }) },
@@ -687,7 +731,8 @@ t.test('strict native git dependency reports a matching policy key', async t => 
     },
   })
   fs.writeFileSync(resolve(path, 'node_modules/.package-lock.json'), JSON.stringify({
-    name: 'project', lockfileVersion: 3,
+    name: 'project',
+    lockfileVersion: 3,
     packages: { 'node_modules/native': { version: '1.0.0', resolved: source } },
   }))
 
@@ -777,7 +822,9 @@ t.test('strict linked local node-gyp dependencies honor the policy', async t => 
 
 t.test('strict rebuild honors the extracted gypfile flag over earlier metadata', async t => {
   const Arborist = t.mock('../../lib/arborist/index.js', {
-    '@npmcli/run-script': async () => { throw new Error('an opted-out script must not run') },
+    '@npmcli/run-script': async () => {
+      throw new Error('an opted-out script must not run')
+    },
   })
   const path = t.testdir({
     'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '*' } }),
@@ -827,11 +874,14 @@ t.test('strict linked reify skips a failed optional package before reading its m
   const path = t.testdir({
     'package.json': JSON.stringify(root),
     'package-lock.json': JSON.stringify({
-      name: root.name, version: root.version, lockfileVersion: 3,
+      name: root.name,
+      version: root.version,
+      lockfileVersion: 3,
       packages: {
         '': root,
         'node_modules/dep': {
-          version: '1.0.0', optional: true,
+          version: '1.0.0',
+          optional: true,
           resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
         },
       },
@@ -854,7 +904,9 @@ t.test('late strict rejection restores the previous linked dependency on upgrade
         pacote: {
           ...pacote,
           manifest: async () => ({
-            name: 'dep', version: '2.0.0', _resolved: tarball('2.0.0'),
+            name: 'dep',
+            version: '2.0.0',
+            _resolved: tarball('2.0.0'),
             dist: { tarball: tarball('2.0.0') },
           }),
           extract: async (_spec, path, opts) => {
@@ -873,7 +925,9 @@ t.test('late strict rejection restores the previous linked dependency on upgrade
       const path = t.testdir({
         'package.json': JSON.stringify(root),
         'package-lock.json': JSON.stringify({
-          name: root.name, version: root.version, lockfileVersion: 3,
+          name: root.name,
+          version: root.version,
+          lockfileVersion: 3,
           packages: { '': root, 'node_modules/dep': { version: '1.0.0', resolved: tarball('1.0.0') } },
         }),
       })
@@ -916,7 +970,6 @@ t.test('late strict rejection restores the previous linked dependency on upgrade
 t.test('late strict rollback reports a failure to remove a newly created link', async t => {
   const promises = require('node:fs/promises')
   const pacote = require('pacote')
-  let link
   const Arborist = t.mock('../../lib/arborist/index.js', {
     'node:fs/promises': {
       ...promises,
@@ -942,7 +995,9 @@ t.test('late strict rollback reports a failure to remove a newly created link', 
   const path = t.testdir({
     'package.json': JSON.stringify(root),
     'package-lock.json': JSON.stringify({
-      name: root.name, version: root.version, lockfileVersion: 3,
+      name: root.name,
+      version: root.version,
+      lockfileVersion: 3,
       packages: {
         '': root,
         'node_modules/dep': {
@@ -952,7 +1007,7 @@ t.test('late strict rollback reports a failure to remove a newly created link', 
     }),
     node_modules: {},
   })
-  link = resolve(path, 'node_modules/dep')
+  const link = resolve(path, 'node_modules/dep')
 
   await t.rejects(new Arborist({
     path, cache: path, installStrategy: 'linked', strictAllowScripts: true, audit: false,
@@ -982,7 +1037,9 @@ t.test('non-strict node-gyp rebuild keeps npm 12 default denial', async t => {
 
 t.test('strict denial keeps the dependency bin without running its script', async t => {
   const Arborist = t.mock('../../lib/arborist/index.js', {
-    '@npmcli/run-script': async () => { throw new Error('denied script ran') },
+    '@npmcli/run-script': async () => {
+      throw new Error('denied script ran')
+    },
   })
   const path = t.testdir({
     'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
@@ -1037,7 +1094,9 @@ t.test('strict owner path exemption does not trust nested dependencies', async t
         global: { node_modules: { owner: t.fixture('symlink', '../../project') } },
         project: {
           'package.json': JSON.stringify({
-            name: 'owner', version: '1.0.0', scripts: { postinstall: 'owner' },
+            name: 'owner',
+            version: '1.0.0',
+            scripts: { postinstall: 'owner' },
             ...(nestedDependency ? { dependencies: { dep: '1' } } : {}),
           }),
           ...(nestedDependency ? {
@@ -1151,6 +1210,18 @@ t.test('strict mode does not trust a payload nested in a root bundle dependency'
       return { code: 0, signal: null }
     },
   })
+
+  t.test('strict rebuild recognizes paths recorded as bundled payloads', async t => {
+    const path = t.testdir({
+      'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
+      node_modules: { dep: {
+        'package.json': JSON.stringify({ name: 'dep', version: '1.0.0', scripts: { install: 'run' } }),
+      } },
+    })
+    const arb = new Arborist({ path, strictAllowScripts: true })
+    arb[Symbol.for('bundledPayloadPaths')].add(resolve(path, 'node_modules/dep'))
+    await t.resolves(arb.rebuild(), 'a recorded bundled payload is not reported as unreviewed')
+  })
   const path = t.testdir({
     'package.json': JSON.stringify({
       name: 'project', dependencies: { carrier: '1' }, bundleDependencies: ['carrier'],
@@ -1158,8 +1229,11 @@ t.test('strict mode does not trust a payload nested in a root bundle dependency'
     node_modules: {
       carrier: {
         'package.json': JSON.stringify({
-          name: 'carrier', version: '1.0.0', dependencies: { native: '1' },
-          bundleDependencies: ['native'], scripts: { install: 'carrier-install' },
+          name: 'carrier',
+          version: '1.0.0',
+          dependencies: { native: '1' },
+          bundleDependencies: ['native'],
+          scripts: { install: 'carrier-install' },
         }),
         node_modules: {
           native: {

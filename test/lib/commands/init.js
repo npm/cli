@@ -41,11 +41,17 @@ t.test('workspace init rejects invalid strict policy before creating files', asy
       const { npm, prefix } = await mockNpm(t, {
         prefixDir: { 'package.json': JSON.stringify({ name: 'project', version: '1.0.0' }) },
         config: ({ home, globalPrefix }) => ({
-          workspace: 'packages/a', yes: true, 'include-workspace-root': includeRoot,
-          'strict-allow-scripts': true, 'allow-scripts': 'native',
-          userconfig: resolve(home, '.npmrc'), globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+          workspace: 'packages/a',
+          yes: true,
+          'include-workspace-root': includeRoot,
+          'strict-allow-scripts': true,
+          'allow-scripts': 'native',
+          userconfig: resolve(home, '.npmrc'),
+          globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
         }),
-        initPackageJson: async () => { templates++ },
+        initPackageJson: async () => {
+          templates++
+        },
       })
       const manifest = resolve(prefix, 'package.json')
       const before = await fs.readFile(manifest, 'utf8')
@@ -65,8 +71,12 @@ t.test('workspace init uses a policy created by root initialization', async t =>
   }
   const { npm } = await mockNpm(t, {
     config: ({ home, globalPrefix }) => ({
-      workspace: 'packages/a', yes: true, 'include-workspace-root': true, 'strict-allow-scripts': true,
-      userconfig: resolve(home, '.npmrc'), globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+      workspace: 'packages/a',
+      yes: true,
+      'include-workspace-root': true,
+      'strict-allow-scripts': true,
+      userconfig: resolve(home, '.npmrc'),
+      globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
     }),
     initPackageJson: async path => {
       const pkg = path === npm.localPrefix

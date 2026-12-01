@@ -116,7 +116,10 @@ t.test('strict mode rejects node-gyp introduced by an applied patch', async t =>
       return { code: 0, signal: null }
     },
   })
-  const arb = new MockedArborist({ path, cache: path, registry: 'https://registry.npmjs.org', audit: false,
+  const arb = new MockedArborist({ path,
+    cache: path,
+    registry: 'https://registry.npmjs.org',
+    audit: false,
     strictAllowScripts: true })
 
   await t.rejects(arb.reify(), { code: 'ESTRICTALLOWSCRIPTS', message: /install: node-gyp rebuild/ })
