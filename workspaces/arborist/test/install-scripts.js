@@ -136,6 +136,14 @@ t.test('invalid installed manifests are not silently ignored when checking gypfi
   })
 })
 
+t.test('advisory enumeration survives an invalid installed manifest', async t => {
+  const getInstallScripts = mockGetInstallScripts(t, () => true)
+  const path = t.testdir({ 'package.json': '{' })
+  const installed = { ...node({ path }), package: { version: '1.0.0' } }
+  t.strictSame(await getInstallScripts(installed, { bestEffort: true }), {},
+    'the advisory does not infer a native script from an invalid manifest')
+})
+
 t.test('synthetic node-gyp suppressed when explicit install is present', async t => {
   const getInstallScripts = mockGetInstallScripts(t, () => true)
   t.strictSame(

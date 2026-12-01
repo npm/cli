@@ -1,5 +1,6 @@
 const { isNodeGypPackage } = require('@npmcli/node-gyp')
 const PackageJson = require('@npmcli/package-json')
+const { log } = require('proc-log')
 
 // Returns the install-relevant lifecycle scripts that would run for a
 // given arborist Node, or `{}` if there are none.
@@ -41,7 +42,7 @@ const hasNonRegistryShape = (node) => {
   return !/^https?:\/\/[^/]+\/.+\/-\/[^/]+-\d/.test(node.resolved)
 }
 
-const getInstallScripts = async (node) => {
+const getInstallScripts = async (node, { bestEffort = false } = {}) => {
   /* istanbul ignore next: arborist Nodes always carry a `package` object;
      defensive fallbacks for non-arborist callers. */
   const pkg = node.package || {}
@@ -74,7 +75,10 @@ const getInstallScripts = async (node) => {
       ({ content } = await PackageJson.normalize(node.path))
     } catch (er) {
       if (er.code !== 'ENOENT' && er.code !== 'ENOTDIR') {
-        throw er
+        if (!bestEffort) {
+          throw er
+        }
+        log.verbose('install-scripts', 'could not inspect installed manifest', er.message)
       }
     }
     if (!content || content.version !== pkg.version || content.gypfile === false) {

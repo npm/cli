@@ -80,6 +80,29 @@ t.test('only omits disconnected orphans from post-install reporting', async t =>
   }
 })
 
+t.test('post-install reporting tolerates a malformed native manifest', async t => {
+  const { npm } = await mockNpm(t, { config: { global: false } })
+  const path = t.testdir({ 'package.json': '{', 'binding.gyp': '{}' })
+  const node = {
+    name: 'dep',
+    path,
+    parent: {},
+    isRegistryDependency: true,
+    package: { name: 'dep', version: '1.0.0' },
+  }
+  let reportedScripts
+  const reifyFinish = tmock(t, '{LIB}/utils/reify-finish.js', {
+    '@npmcli/arborist/lib/unreviewed-scripts.js': require('../../../workspaces/arborist/lib/unreviewed-scripts.js'),
+    '{LIB}/utils/reify-output.js': (_npm, _arb, { unreviewedScripts }) => {
+      reportedScripts = unreviewedScripts
+    },
+  })
+  await t.resolves(reifyFinish(npm, {
+    options: { global: false }, actualTree: { inventory: new Map([['dep', node]]) },
+  }))
+  t.same(reportedScripts, [], 'the advisory does not report an unverified native script')
+})
+
 t.test('should not write if no global npm module', async t => {
   const mock = await mockReififyFinish(t, {
     global: true,

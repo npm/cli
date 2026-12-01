@@ -229,6 +229,7 @@ module.exports = cls => class Builder extends cls {
       const scriptsAllowed =
         this.options.dangerouslyAllowAllScripts ||
         node.isWorkspace ||
+        (strict && this.#isStrictOwner(node)) ||
         isScriptAllowed(node.target, this.options.allowScripts) === true
       for (const [key, has] of Object.entries(tests)) {
         if (!has) {
@@ -243,14 +244,19 @@ module.exports = cls => class Builder extends cls {
     timeEnd()
   }
 
+  #isStrictOwner (node) {
+    const target = node.target
+    return node.isProjectRoot || target.isProjectRoot || target === target.root ||
+      node.isWorkspace || target.isWorkspace || target.isOwnerWorkspace ||
+      this.options.allowScriptsOwnerPaths?.includes(target.realpath)
+  }
+
   #checkStrictScripts (nodes, type) {
     const unreviewed = []
     const sourceKeys = new Set()
     for (const node of nodes) {
       const target = node.target
-      if (node.isProjectRoot || target.isProjectRoot || target === target.root || node.isWorkspace ||
-          target.isWorkspace || target.isOwnerWorkspace ||
-          this.options.allowScriptsOwnerPaths?.includes(target.realpath) ||
+      if (this.#isStrictOwner(node) ||
           this[_trashList].has(target.path) || (node.isLink && target.isInStore) ||
           this.#isBundledPayload(target)) {
         continue
@@ -348,11 +354,21 @@ module.exports = cls => class Builder extends cls {
 
     if (isGyp && this.options.strictAllowScripts &&
         !this.options.ignoreScripts && !this.options.dangerouslyAllowAllScripts) {
-      if (isScriptAllowed(node.target, this.options.allowScripts) === false) {
+      if (!this.#isStrictOwner(node) && isScriptAllowed(node.target, this.options.allowScripts) === false) {
         isGyp = false
       } else {
-        const { content } = await PackageJson.normalize(node.path)
-        isGyp = content.gypfile !== false
+        try {
+          const { content } = await PackageJson.normalize(node.path)
+          isGyp = content.gypfile !== false
+        } catch (er) {
+          if (er.code !== 'ENOENT' && er.code !== 'ENOTDIR') {
+            if (this.#doHandleOptionalFailure && node.optional) {
+              await this[_handleOptionalFailure](node, Promise.reject(er))
+              return
+            }
+            throw er
+          }
+        }
       }
     }
 
