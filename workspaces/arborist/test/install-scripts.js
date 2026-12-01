@@ -95,6 +95,42 @@ t.test('synthetic node-gyp suppressed when gypfile: false', async t => {
   )
 })
 
+t.test('lockfile nodes honor gypfile false only for the installed version', async t => {
+  const getInstallScripts = mockGetInstallScripts(t, () => true)
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'pkg', version: '1.0.0', gypfile: false }),
+  })
+  const installed = { ...node({ path }), package: { version: '1.0.0' } }
+  t.strictSame(await getInstallScripts(installed), {}, 'the installed version opts out')
+  t.strictSame(await getInstallScripts({ ...installed, package: { version: '1.0.0', gypfile: true } }),
+    {}, 'the installed manifest opts out even when metadata says otherwise')
+  t.strictSame(await getInstallScripts({ ...installed, package: { version: '2.0.0' } }),
+    {}, 'a previous version cannot establish whether the new version has binding.gyp')
+})
+
+t.test('lockfile nodes do not infer scripts from an unidentified installation', async t => {
+  const getInstallScripts = mockGetInstallScripts(t, () => true)
+  for (const [label, fixture] of [
+    ['missing manifest', {}],
+    ['missing version', { 'package.json': JSON.stringify({ name: 'pkg', gypfile: false }) }],
+  ]) {
+    await t.test(label, async t => {
+      const path = t.testdir(fixture)
+      const lockfileNode = { ...node({ path }), package: { version: '1.0.0' } }
+      t.strictSame(await getInstallScripts(lockfileNode), {},
+        'the installed files cannot be attributed to the requested version')
+    })
+  }
+})
+
+t.test('invalid installed manifests are not silently ignored when checking gypfile', async t => {
+  const getInstallScripts = mockGetInstallScripts(t, () => true)
+  const path = t.testdir({ 'package.json': '{' })
+  await t.rejects(getInstallScripts({ ...node({ path }), package: { version: '1.0.0' } }), {
+    code: 'EJSONPARSE',
+  })
+})
+
 t.test('synthetic node-gyp suppressed when explicit install is present', async t => {
   const getInstallScripts = mockGetInstallScripts(t, () => true)
   t.strictSame(

@@ -11,8 +11,9 @@ const { depth: dfwalk } = require('treeverse')
 const { isNodeGypPackage, defaultGypInstallScript } = require('@npmcli/node-gyp')
 const { promiseRetry } = require('@gar/promise-retry')
 const { log, time } = require('proc-log')
-const { resolve, delimiter } = require('node:path')
-const { isScriptAllowed } = require('../script-allowed.js')
+const { resolve, delimiter, sep } = require('node:path')
+const { isScriptAllowed, trustedDisplay, getPolicySourceKey } = require('../script-allowed.js')
+const { strictAllowScriptsError } = require('../unreviewed-scripts.js')
 
 const boolEnv = b => b ? '1' : ''
 const sortNodes = (a, b) => (a.depth - b.depth) || localeCompare(a.path, b.path)
@@ -22,6 +23,7 @@ const _checkBins = Symbol.for('checkBins')
 // defined by reify mixin
 const _handleOptionalFailure = Symbol.for('handleOptionalFailure')
 const _trashList = Symbol.for('trashList')
+const _bundledPayloadPaths = Symbol.for('bundledPayloadPaths')
 
 module.exports = cls => class Builder extends cls {
   #doHandleOptionalFailure
@@ -57,6 +59,12 @@ module.exports = cls => class Builder extends cls {
       depNodes,
       linkNodes,
     } = this.#retrieveNodesByType(nodes)
+
+    const strict = this.options.strictAllowScripts && !this.options.ignoreScripts &&
+      !this.options.dangerouslyAllowAllScripts
+    if (strict && linkNodes.size) {
+      this.#checkStrictScripts(await this.#buildSet(linkNodes), 'links')
+    }
 
     // build regular deps
     await this.#build(depNodes, {})
@@ -142,7 +150,7 @@ module.exports = cls => class Builder extends cls {
   async #build (nodes, { type = 'deps' }) {
     const timeEnd = time.start(`build:${type}`)
 
-    await this.#buildQueues(nodes)
+    await this.#buildQueues(nodes, type)
 
     if (!this.options.ignoreScripts) {
       await this.#runScripts('preinstall')
@@ -166,8 +174,7 @@ module.exports = cls => class Builder extends cls {
     timeEnd()
   }
 
-  async #buildQueues (nodes) {
-    const timeEnd = time.start('build:queue')
+  async #buildSet (nodes) {
     const set = new Set()
 
     const promises = []
@@ -193,7 +200,17 @@ module.exports = cls => class Builder extends cls {
     // run in the same predictable order that buildIdealTree uses
     // there's no particular reason for doing it in this order rather
     // than another, but sorting *somehow* makes it consistent.
-    const queue = [...set].sort(sortNodes)
+    return [...set].sort(sortNodes)
+  }
+
+  async #buildQueues (nodes, type) {
+    const timeEnd = time.start('build:queue')
+    const queue = await this.#buildSet(nodes)
+    const strict = this.options.strictAllowScripts && !this.options.ignoreScripts &&
+      !this.options.dangerouslyAllowAllScripts
+    if (strict) {
+      this.#checkStrictScripts(queue, type)
+    }
 
     for (const node of queue) {
       const { package: { bin, scripts = {} } } = node.target
@@ -226,6 +243,52 @@ module.exports = cls => class Builder extends cls {
     timeEnd()
   }
 
+  #checkStrictScripts (nodes, type) {
+    const unreviewed = []
+    const sourceKeys = new Set()
+    for (const node of nodes) {
+      const target = node.target
+      if (node.isProjectRoot || target.isProjectRoot || target === target.root || node.isWorkspace ||
+          target.isWorkspace || target.isOwnerWorkspace ||
+          this.options.allowScriptsOwnerPaths?.includes(target.realpath) ||
+          this[_trashList].has(target.path) || (node.isLink && target.isInStore) ||
+          this.#isBundledPayload(target)) {
+        continue
+      }
+
+      const scripts = target.package.scripts || {}
+      const events = type === 'links'
+        ? ['preinstall', 'prepare', 'install', 'postinstall']
+        : ['preinstall', 'install', 'postinstall']
+      const runnable = Object.fromEntries(events.filter(event => scripts[event])
+        .map(event => [event, scripts[event]]))
+      if (!Object.keys(runnable).length || isScriptAllowed(target, this.options.allowScripts) !== null) {
+        continue
+      }
+
+      const display = trustedDisplay(target)
+      const sourceKey = getPolicySourceKey(target)
+      if (sourceKey) {
+        sourceKeys.add(`  ${display.name || target.location}: ${sourceKey}`)
+      }
+      unreviewed.push({
+        node: { name: display.name || target.location, package: display },
+        scripts: runnable,
+      })
+    }
+    if (unreviewed.length) {
+      const sources = sourceKeys.size ? `\nMatching source policy keys:\n${[...sourceKeys].join('\n')}` : ''
+      throw strictAllowScriptsError(unreviewed, {
+        remediation: 'Review the listed scripts and update the applicable install-script policy before retrying.' + sources,
+      })
+    }
+  }
+
+  #isBundledPayload (node) {
+    return node.inBundle || [...this[_bundledPayloadPaths]].some(path =>
+      node.path === path || node.path.startsWith(`${path}${sep}`))
+  }
+
   async [_checkBins] (node) {
     // if the node is a global top, and we're not in force mode, then
     // any existing bins need to either be missing, or a symlink into
@@ -240,7 +303,7 @@ module.exports = cls => class Builder extends cls {
   }
 
   async #addToBuildSet (node, set, refreshed = false) {
-    if (set.has(node)) {
+    if (set.has(node) || this[_trashList].has(node.path) || this[_trashList].has(node.target.path)) {
       return
     }
 
@@ -270,6 +333,7 @@ module.exports = cls => class Builder extends cls {
       set.delete(node)
 
       const { scripts = {} } = pkg
+      node.target.package.scripts = scripts
       node.package.scripts = scripts
       return this.#addToBuildSet(node, set, true)
     }
@@ -277,10 +341,20 @@ module.exports = cls => class Builder extends cls {
     // Rebuild node-gyp dependencies lacking an install or preinstall script
     // note that 'scripts' might be missing entirely, and the package may
     // set gypfile:false to avoid this automatic detection.
-    const isGyp = gypfile !== false &&
+    let isGyp = gypfile !== false &&
       !install &&
       !preinstall &&
       await isNodeGypPackage(node.path)
+
+    if (isGyp && this.options.strictAllowScripts &&
+        !this.options.ignoreScripts && !this.options.dangerouslyAllowAllScripts) {
+      if (isScriptAllowed(node.target, this.options.allowScripts) === false) {
+        isGyp = false
+      } else {
+        const { content } = await PackageJson.normalize(node.path)
+        isGyp = content.gypfile !== false
+      }
+    }
 
     if (bin || preinstall || install || postinstall || prepare || isGyp) {
       if (bin) {
@@ -288,6 +362,7 @@ module.exports = cls => class Builder extends cls {
       }
       if (isGyp) {
         scripts.install = defaultGypInstallScript
+        node.target.package.scripts = scripts
         node.package.scripts = scripts
       }
       set.add(node)

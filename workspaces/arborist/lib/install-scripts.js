@@ -63,11 +63,26 @@ const getInstallScripts = async (node) => {
   }
 
   const hasExplicitGypGate = !!(collected.preinstall || collected.install)
-  if (
+  let isGyp =
     !hasExplicitGypGate &&
     pkg.gypfile !== false &&
     await isNodeGypPackage(node.path).catch(() => false)
-  ) {
+
+  if (isGyp && pkg.version) {
+    let content
+    try {
+      ({ content } = await PackageJson.normalize(node.path))
+    } catch (er) {
+      if (er.code !== 'ENOENT' && er.code !== 'ENOTDIR') {
+        throw er
+      }
+    }
+    if (!content || content.version !== pkg.version || content.gypfile === false) {
+      isGyp = false
+    }
+  }
+
+  if (isGyp) {
     collected.install = 'node-gyp rebuild'
   }
 

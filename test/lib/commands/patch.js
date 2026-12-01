@@ -6,6 +6,7 @@ const Arborist = require('@npmcli/arborist')
 const pacote = require('pacote')
 
 const { loadNpmWithRegistry: loadMockNpm } = require('../../fixtures/mock-npm')
+const tmock = require('../../fixtures/tmock')
 const Patch = require('../../../lib/commands/patch.js')
 
 // Tiny dependency served by the mock registry so pacote can extract it.
@@ -62,6 +63,126 @@ const basePrefix = () => ({
 })
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'))
+
+const strictPatchFixture = async (t, { policy, existingPatch, config = {}, failRollback = false } = {}) => {
+  const runs = []
+  const TestArborist = tmock(t, '{ROOT}/workspaces/arborist/lib/arborist/index.js', {
+    '@npmcli/run-script': async opts => {
+      runs.push(opts)
+      return { code: 0, signal: null }
+    },
+  })
+  const PatchArborist = failRollback ? class extends TestArborist {
+    async reify () {
+      throw Object.assign(new Error('installation rollback failed'), {
+        code: 'EREIFYROLLBACK', cause: Object.assign(new Error('unreviewed scripts'), { code: 'ESTRICTALLOWSCRIPTS' }),
+      })
+    }
+  } : TestArborist
+  const root = { ...rootPackageJson, ...(policy ? { allowScripts: policy } : {}) }
+  const patchName = `${DEP_NAME}@${DEP_VERSION}.patch`
+  const prefixDir = {
+    ...basePrefix(),
+    'package.json': JSON.stringify(root),
+    'dep-tarball': { ...depTarball, 'binding.gyp': '{}' },
+    edit: { ...depTarball, 'binding.gyp': '{}', 'index.js': 'module.exports = "patched"\n' },
+    ...(existingPatch === undefined ? {} : { patches: { [patchName]: existingPatch } }),
+  }
+  const { npm, registry } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      'strict-allow-scripts': true, audit: false, ...config,
+      userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    strictRegistryNock: false,
+    prefixDir,
+    mocks: { '@npmcli/arborist': PatchArborist },
+  })
+  await setupDep(npm, registry)
+  return {
+    npm, runs,
+    editDir: path.join(npm.prefix, 'edit'),
+    patchFile: path.join(npm.prefix, 'patches', patchName),
+    manifest: path.join(npm.prefix, 'package.json'),
+    lock: path.join(npm.prefix, 'package-lock.json'),
+  }
+}
+
+t.test('strict patch commit and rm use the project policy', async t => {
+  for (const allow of [true, false]) {
+    await t.test(allow ? 'approved' : 'denied', async t => {
+      const { npm, runs, editDir, patchFile } = await strictPatchFixture(t, {
+        policy: { [DEP_NAME]: allow },
+      })
+      await npm.exec('patch', ['commit', editDir])
+      t.ok(fs.existsSync(patchFile), 'patch was committed')
+      t.equal(runs.length, allow ? 1 : 0, 'commit honors the project policy')
+      await npm.exec('patch', ['rm', DEP_NAME])
+      t.notOk(fs.existsSync(patchFile), 'patch was removed')
+      t.equal(runs.length, allow ? 2 : 0, 'removal honors the project policy')
+    })
+  }
+})
+
+t.test('late strict patch commit failure restores manifest and patch bytes', async t => {
+  for (const existingPatch of [undefined, 'previous patch bytes\n']) {
+    await t.test(existingPatch ? 'overwritten patch' : 'new patch', async t => {
+      const { npm, editDir, patchFile, manifest, lock } = await strictPatchFixture(t, { existingPatch })
+      const beforeManifest = fs.readFileSync(manifest, 'utf8')
+      const beforeLock = fs.readFileSync(lock, 'utf8')
+      await t.rejects(npm.exec('patch', ['commit', editDir]), { code: 'ESTRICTALLOWSCRIPTS' })
+      t.equal(fs.readFileSync(manifest, 'utf8'), beforeManifest, 'manifest restored exactly')
+      t.equal(fs.readFileSync(lock, 'utf8'), beforeLock, 'lockfile is unchanged')
+      t.ok(fs.existsSync(editDir), 'editable source remains available')
+      if (existingPatch === undefined) {
+        t.notOk(fs.existsSync(patchFile), 'new patch was removed')
+      } else {
+        t.equal(fs.readFileSync(patchFile, 'utf8'), existingPatch, 'previous patch bytes restored')
+      }
+    })
+  }
+})
+
+t.test('late strict patch removal failure preserves the registered patch', async t => {
+  const { npm, editDir, patchFile, manifest, lock } = await strictPatchFixture(t, {
+    policy: { [DEP_NAME]: true },
+  })
+  await npm.exec('patch', ['commit', editDir])
+  const pkg = readJson(manifest)
+  delete pkg.allowScripts
+  fs.writeFileSync(manifest, JSON.stringify(pkg))
+  const beforeManifest = fs.readFileSync(manifest, 'utf8')
+  const beforeLock = fs.readFileSync(lock, 'utf8')
+  const beforePatch = fs.readFileSync(patchFile, 'utf8')
+  const installed = path.join(npm.prefix, 'node_modules', DEP_NAME, 'index.js')
+  const beforeInstalled = fs.readFileSync(installed, 'utf8')
+  await t.rejects(npm.exec('patch', ['rm', DEP_NAME]), { code: 'ESTRICTALLOWSCRIPTS' })
+  t.equal(fs.readFileSync(manifest, 'utf8'), beforeManifest, 'manifest restored exactly')
+  t.equal(fs.readFileSync(lock, 'utf8'), beforeLock, 'lockfile is unchanged')
+  t.equal(fs.readFileSync(patchFile, 'utf8'), beforePatch, 'patch file remains intact')
+  t.equal(fs.readFileSync(installed, 'utf8'), beforeInstalled, 'installed package remains patched')
+})
+
+t.test('patch metadata is restored even when installation rollback fails', async t => {
+  const { npm, editDir, patchFile, manifest, lock } = await strictPatchFixture(t, { failRollback: true })
+  const beforeManifest = fs.readFileSync(manifest, 'utf8')
+  const beforeLock = fs.readFileSync(lock, 'utf8')
+  await t.rejects(npm.exec('patch', ['commit', editDir]), { code: 'EREIFYROLLBACK' })
+  t.equal(fs.readFileSync(manifest, 'utf8'), beforeManifest)
+  t.equal(fs.readFileSync(lock, 'utf8'), beforeLock)
+  t.notOk(fs.existsSync(patchFile), 'new patch file was removed')
+})
+
+t.test('invalid strict patch policy is rejected before writing a patch', async t => {
+  const { npm, editDir, patchFile, manifest, lock } = await strictPatchFixture(t, {
+    config: { 'allow-scripts': DEP_NAME },
+  })
+  const beforeManifest = fs.readFileSync(manifest, 'utf8')
+  const beforeLock = fs.readFileSync(lock, 'utf8')
+  await t.rejects(npm.exec('patch', ['commit', editDir]), { code: 'EALLOWSCRIPTS' })
+  t.equal(fs.readFileSync(manifest, 'utf8'), beforeManifest)
+  t.equal(fs.readFileSync(lock, 'utf8'), beforeLock)
+  t.notOk(fs.existsSync(patchFile))
+})
 
 t.test('no args rejects with EUSAGE', async t => {
   const { npm } = await loadMockNpm(t, {

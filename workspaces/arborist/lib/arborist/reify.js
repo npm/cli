@@ -42,6 +42,7 @@ const _build = Symbol.for('build')
 
 // shared by rebuild mixin
 const _trashList = Symbol.for('trashList')
+const _bundledPayloadPaths = Symbol.for('bundledPayloadPaths')
 const _handleOptionalFailure = Symbol.for('handleOptionalFailure')
 const _loadTrees = Symbol.for('loadTrees')
 // defined by rebuild mixin
@@ -68,6 +69,11 @@ const _resolvedAdd = Symbol.for('resolvedAdd')
 // used by build-ideal-tree mixin
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
 
+const strictRollbackError = (errors, cause) => Object.assign(
+  new AggregateError(Array.isArray(errors) ? errors : [errors], 'Failed to restore the previous installation', { cause }),
+  { code: 'EREIFYROLLBACK' }
+)
+
 module.exports = cls => class Reifier extends cls {
   #bundleMissing = new Set() // child nodes we'd EXPECT to be included in a bundle, but aren't
   #bundleUnpacked = new Set() // the nodes we unpack to read their bundles
@@ -77,6 +83,7 @@ module.exports = cls => class Reifier extends cls {
   #retiredUnchanged = {}
   #sparseTreeDirs = new Set()
   #sparseTreeRoots = new Set()
+  #createdLinks = new Set()
   #linkedActualForDiff = null
   // Under the linked strategy the audit runs against this non-isolated ideal tree.
   // The isolated tree's inventory has no queryable indexes and its edges route through symlinks, so auditing it reports no vulnerabilities.
@@ -86,6 +93,7 @@ module.exports = cls => class Reifier extends cls {
     super(options)
 
     this[_trashList] = new Set()
+    this[_bundledPayloadPaths] = new Set()
   }
 
   // public method
@@ -302,6 +310,8 @@ module.exports = cls => class Reifier extends cls {
   }
 
   async #reifyPackages () {
+    this.#createdLinks.clear()
+    this[_bundledPayloadPaths].clear()
     // we don't submit the audit report or write to disk on dry runs
     if (this.options.dryRun) {
       return
@@ -568,16 +578,23 @@ module.exports = cls => class Reifier extends cls {
       })
   }
 
-  [_rollbackRetireShallowNodes] (er) {
+  [_rollbackRetireShallowNodes] (er, failures = []) {
     const timeEnd = time.start('reify:rollback:retireShallow')
     const moves = this.#retiredPaths
     const movePromises = Object.entries(moves)
       .map(([from, to]) => this[_renamePath](to, from))
     return promiseAllRejectLate(movePromises)
-      // ignore subsequent rollback errors
-      .catch(() => {})
+      // preserve the strict error unless restoring the previous install failed
+      .catch(rollbackError => {
+        if (er?.code === 'ESTRICTALLOWSCRIPTS') {
+          failures.push(rollbackError)
+        }
+      })
       .then(timeEnd)
       .then(() => {
+        if (failures.length) {
+          throw strictRollbackError(failures, er)
+        }
         throw er
       })
   }
@@ -630,23 +647,29 @@ module.exports = cls => class Reifier extends cls {
     })).then(timeEnd)
   }
 
-  [_rollbackCreateSparseTree] (er) {
+  async [_rollbackCreateSparseTree] (er) {
     const timeEnd = time.start('reify:rollback:createSparse')
     // cut the roots of the sparse tree that were created, not the leaves
     const roots = this.#sparseTreeRoots
     // also delete the moves that we retired, so that we can move them back
     const failures = []
+    if (er?.code === 'ESTRICTALLOWSCRIPTS') {
+      for (const path of [...this.#createdLinks].sort((a, b) => b.length - a.length)) {
+        await rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er]))
+      }
+    }
     const targets = [...roots, ...Object.keys(this.#retiredPaths)]
     const unlinks = targets
       .map(path => rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er])))
-    return promiseAllRejectLate(unlinks).then(() => {
-      // eslint-disable-next-line promise/always-return
-      if (failures.length) {
-        log.warn('cleanup', 'Failed to remove some directories', failures)
-      }
-    })
-      .then(timeEnd)
-      .then(() => this[_rollbackRetireShallowNodes](er))
+    await promiseAllRejectLate(unlinks)
+    if (failures.length) {
+      log.warn('cleanup', 'Failed to remove some directories', failures)
+    }
+    timeEnd()
+    const cleanupErrors = er?.code === 'ESTRICTALLOWSCRIPTS'
+      ? failures.map(([path, cause]) => new Error(`Failed to remove ${path}`, { cause }))
+      : []
+    return this[_rollbackRetireShallowNodes](er, cleanupErrors)
   }
 
   // create a symlink for Links, extract for Nodes
@@ -767,6 +790,24 @@ module.exports = cls => class Reifier extends cls {
       return
     }
 
+    if (this.options.strictAllowScripts && !this.options.ignoreScripts &&
+        !this.options.dangerouslyAllowAllScripts && !this.#retiredPaths[node.path]) {
+      let exists = true
+      try {
+        await lstat(node.path)
+      } catch (er) {
+        if (er.code !== 'ENOENT') {
+          throw er
+        }
+        exists = false
+      }
+      if (exists) {
+        const retired = retirePath(node.path)
+        await this[_renamePath](node.path, retired)
+        this.#retiredPaths[node.path] = retired
+        this[_trashList].add(retired)
+      }
+    }
     await rm(node.path, { recursive: true, force: true })
 
     // symlink
@@ -781,7 +822,8 @@ module.exports = cls => class Reifier extends cls {
     }
 
     await mkdir(dir, { recursive: true })
-    return symlink(rel, node.path, 'junction')
+    await symlink(rel, node.path, 'junction')
+    this.#createdLinks.add(node.path)
   }
 
   // apply a registered patch to a freshly extracted node, after extract and before rebuild
@@ -1144,6 +1186,7 @@ module.exports = cls => class Reifier extends cls {
               if (node.package._id) {
                 // it's actually in the bundle if it gets transplanted
                 notTransplanted.delete(node.name)
+                this[_bundledPayloadPaths].add(node.path)
                 return true
               } else {
                 return false
@@ -1404,6 +1447,12 @@ module.exports = cls => class Reifier extends cls {
         return this[_moveContents]({ ...node, path: fromPath }, node.path)
       })))
     return promiseAllRejectLate(promises)
+      .catch(rollbackError => {
+        if (er?.code === 'ESTRICTALLOWSCRIPTS') {
+          throw strictRollbackError(rollbackError, er)
+        }
+        throw rollbackError
+      })
       .then(() => this[_rollbackCreateSparseTree](er))
   }
 

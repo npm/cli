@@ -598,6 +598,152 @@ t.test('completion', async t => {
   })
 })
 
+t.test('strict install rejects a node-gyp script discovered after extraction', async t => {
+  const cases = [
+    { name: 'local' },
+    { name: 'linked strategy', config: { 'install-strategy': 'linked' } },
+    { name: 'global', config: { global: true } },
+    { name: 'optional dependency', optional: true },
+  ]
+
+  for (const { name, config = {}, optional = false } of cases) {
+    await t.test(name, async t => {
+      const lifecycleRuns = []
+      const { npm, registry } = await loadMockNpm(t, {
+        config: ({ home, globalPrefix }) => ({
+          audit: false, fund: false, 'strict-allow-scripts': true, ...config,
+          userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+        }),
+        globals: ({ globalPrefix }) => ({ 'process.env.NPM_CONFIG_PREFIX': globalPrefix }),
+        mocks: {
+          '@npmcli/run-script': async opts => {
+            lifecycleRuns.push(opts.event)
+            return { code: 0, signal: null }
+          },
+        },
+        prefixDir: {
+          'package.json': JSON.stringify({
+            name: 'project',
+            version: '1.0.0',
+            ...(optional ? { optionalDependencies: { 'native-addon': '1.0.0' } } : {}),
+          }),
+          native: {
+            'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0' }),
+            'binding.gyp': '{}',
+          },
+          node_modules: { 'keep.txt': 'keep' },
+        },
+      })
+      const manifest = registry.manifest({ name: 'native-addon' })
+      await registry.package({ manifest })
+      await registry.tarball({
+        manifest: manifest.versions['1.0.0'],
+        tarball: path.join(npm.localPrefix, 'native'),
+      })
+      const target = config.global
+        ? path.join(npm.globalDir, 'native-addon')
+        : path.join(npm.prefix, 'node_modules/native-addon')
+      t.notOk(fs.existsSync(path.join(target, 'binding.gyp')), 'not extracted before preflight')
+
+      await t.rejects(npm.exec('install', optional ? [] : ['native-addon']), {
+        code: 'ESTRICTALLOWSCRIPTS',
+        message: /native-addon@1\.0\.0 \(install: node-gyp rebuild\)/,
+      })
+      t.strictSame(lifecycleRuns, optional ? ['preinstall'] : [], 'only the root preinstall may be dispatched')
+      t.throws(() => fs.lstatSync(target), { code: 'ENOENT' }, 'failed install left no package or symlink')
+      t.equal(fs.readFileSync(path.join(npm.localPrefix, 'node_modules/keep.txt'), 'utf8'), 'keep')
+    })
+  }
+})
+
+t.test('strict install restores the previous dependency when an upgrade discovers node-gyp', async t => {
+  const lifecycleRuns = []
+  const project = { name: 'project', version: '1.0.0', dependencies: { 'native-addon': '1.0.0' } }
+  const lock = {
+    name: project.name,
+    version: project.version,
+    lockfileVersion: 3,
+    packages: {
+      '': project,
+      'node_modules/native-addon': {
+        version: '1.0.0', resolved: 'https://registry.npmjs.org/native-addon/-/native-addon-1.0.0.tgz',
+      },
+    },
+  }
+  const { npm, registry } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      audit: false, fund: false, 'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: {
+      '@npmcli/run-script': async opts => {
+        lifecycleRuns.push(opts.event)
+        return { code: 0, signal: null }
+      },
+    },
+    prefixDir: {
+      'package.json': JSON.stringify(project),
+      'package-lock.json': JSON.stringify(lock),
+      node_modules: {
+        'native-addon': { 'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0' }), 'old.txt': 'keep' },
+      },
+      native: { 'package.json': JSON.stringify({ name: 'native-addon', version: '2.0.0' }), 'binding.gyp': '{}' },
+    },
+  })
+  const manifest = registry.manifest({ name: 'native-addon', versions: ['2.0.0'] })
+  await registry.package({ manifest })
+  await registry.tarball({ manifest: manifest.versions['2.0.0'], tarball: path.join(npm.localPrefix, 'native') })
+
+  await t.rejects(npm.exec('install', ['native-addon@2.0.0']), { code: 'ESTRICTALLOWSCRIPTS' })
+  t.strictSame(lifecycleRuns, [], 'no root lifecycle script was dispatched')
+  const installed = path.join(npm.localPrefix, 'node_modules/native-addon')
+  t.equal(fs.readFileSync(path.join(installed, 'old.txt'), 'utf8'), 'keep')
+  t.notOk(fs.existsSync(path.join(installed, 'binding.gyp')), 'new package was removed')
+  t.strictSame(JSON.parse(fs.readFileSync(path.join(npm.localPrefix, 'package.json'), 'utf8')), project)
+  t.strictSame(JSON.parse(fs.readFileSync(path.join(npm.localPrefix, 'package-lock.json'), 'utf8')), lock)
+})
+
+t.test('strict install honors gypfile false discovered in the tarball', async t => {
+  for (const strategy of ['hoisted', 'linked']) {
+    await t.test(strategy, async t => {
+      const lifecycleRuns = []
+      const { npm, registry } = await loadMockNpm(t, {
+        config: ({ home, globalPrefix }) => ({
+          audit: false, fund: false, 'strict-allow-scripts': true, 'install-strategy': strategy,
+          userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+        }),
+        mocks: {
+          '@npmcli/run-script': async opts => {
+            lifecycleRuns.push(opts.event)
+            return { code: 0, signal: null }
+          },
+        },
+        prefixDir: {
+          'package.json': JSON.stringify({ name: 'project', version: '1.0.0' }),
+          native: {
+            'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0', gypfile: false }),
+            'binding.gyp': '{}',
+          },
+        },
+      })
+      const manifest = registry.manifest({ name: 'native-addon' })
+      await registry.package({ manifest })
+      await registry.tarball({
+        manifest: manifest.versions['1.0.0'],
+        tarball: path.join(npm.localPrefix, 'native'),
+      })
+
+      await t.resolves(npm.exec('install', ['native-addon']))
+      t.strictSame(lifecycleRuns, [], 'no root lifecycle script was dispatched')
+      t.ok(fs.existsSync(path.join(npm.localPrefix, 'node_modules/native-addon/binding.gyp')))
+      await t.resolves(npm.exec('install', []), 'a repeat install also honors gypfile false')
+      t.strictSame(lifecycleRuns, [
+        'preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare',
+      ], 'only the root lifecycle was dispatched on the repeat install')
+    })
+  }
+})
+
 t.test('install with an extraneous local link', async t => {
   const setup = (t, config = {}) => loadMockNpm(t, {
     config: { audit: false, fund: false, 'package-lock': false, ...config },

@@ -60,6 +60,15 @@ This includes unreviewed extraneous packages, which are installed but not
 required by any dependency. These packages can still cause
 `npm rebuild --strict-allow-scripts` to fail.
 
+With `--strict-allow-scripts`, a runnable `node-gyp rebuild` inferred from
+`binding.gyp` also requires review. This script may be discovered only after
+the package is extracted. If the failed install rolls the package back,
+`approve` and `deny` cannot select it from the installed tree; review the
+package source and update the applicable policy before retrying.
+`npm ci` removes the previous `node_modules` before this check. Workspace
+changes made by `npm version` or `npm init` before a late rejection are not
+rolled back.
+
 `prune` removes `allowScripts` entries that no longer match an installed
 package with an install script, either because the package is no longer
 installed (a transitive dependency changed, or a pinned `pkg@1.2.3` was

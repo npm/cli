@@ -102,6 +102,28 @@ t.test('registry dep with patch is applied and recorded in lockfile', async t =>
   t.match(pkgEntry.patched.integrity, /^sha512-/, 'patched.integrity is an SSRI')
 })
 
+t.test('strict mode rejects node-gyp introduced by an applied patch', async t => {
+  const registry = createRegistry(t)
+  await mockPackage(t, registry)
+  const path = makeProject(t, {
+    patch: filePatch('binding.gyp', '', '{}\n'),
+    patchedDependencies: { [`${PKG_NAME}@${PKG_VERSION}`]: `patches/${PKG_NAME}@${PKG_VERSION}.patch` },
+  })
+  const runs = []
+  const MockedArborist = t.mock('../../lib/arborist/index.js', {
+    '@npmcli/run-script': async opts => {
+      runs.push(opts.event)
+      return { code: 0, signal: null }
+    },
+  })
+  const arb = new MockedArborist({ path, cache: path, registry: 'https://registry.npmjs.org', audit: false,
+    strictAllowScripts: true })
+
+  await t.rejects(arb.reify(), { code: 'ESTRICTALLOWSCRIPTS', message: /install: node-gyp rebuild/ })
+  t.strictSame(runs, [], 'no dependency script ran')
+  t.notOk(fs.existsSync(resolve(path, 'node_modules', PKG_NAME)), 'patched package was rolled back')
+})
+
 t.test('uninstalling a patched package drops its entry from package.json', async t => {
   const registry = createRegistry(t)
   // one install, then an uninstall that resolves from the lockfile so no extra fetches

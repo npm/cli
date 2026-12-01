@@ -146,6 +146,7 @@ module.exports = cls => class IsolatedReifier extends cls {
     result.localLocation = node.location
     result.localPath = node.path
     result.isWorkspace = true
+    result.isOwnerWorkspace = node.isWorkspace
     result.resolved = node.resolved
     await this.#assignCommonProperties(node, result)
     return result
@@ -323,9 +324,11 @@ module.exports = cls => class IsolatedReifier extends cls {
       const workspace = new IsolatedNode({
         location: c.localLocation,
         name: wsName,
+        isOwnerWorkspace: c.isOwnerWorkspace,
         package: c.package,
         path: c.localPath,
         resolved: c.resolved,
+        root,
       })
       root.fsChildren.add(workspace)
       root.inventory.set(workspace.location, workspace)

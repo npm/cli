@@ -415,6 +415,42 @@ t.test('should throw error when ideal inventory mismatches virtual', async t => 
   t.equal(fs.existsSync(nmTestFile), true, 'does not remove node_modules')
 })
 
+t.test('ci rejects a node-gyp script discovered after extraction', async t => {
+  tspawk(t)
+  const lifecycleRuns = []
+  const { npm, registry } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      audit: false, fund: false, 'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'), globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: {
+      '@npmcli/run-script': async opts => {
+        lifecycleRuns.push(opts.event)
+        return { code: 0, signal: null }
+      },
+    },
+    prefixDir: {
+      'package.json': JSON.stringify(packageJson),
+      'package-lock.json': JSON.stringify(packageLock),
+      abbrev: { ...abbrev, 'binding.gyp': '{}' },
+      node_modules: { 'old.txt': 'removed by ci' },
+    },
+  })
+  const manifest = registry.manifest({ name: 'abbrev' })
+  await registry.tarball({
+    manifest: manifest.versions['1.0.0'],
+    tarball: path.join(npm.prefix, 'abbrev'),
+  })
+
+  await t.rejects(npm.exec('ci', []), {
+    code: 'ESTRICTALLOWSCRIPTS',
+    message: /abbrev@1\.0\.0 \(install: node-gyp rebuild\)/,
+  })
+  t.strictSame(lifecycleRuns, ['preinstall'], 'only the root preinstall was dispatched')
+  t.notOk(fs.existsSync(path.join(npm.prefix, 'node_modules', 'abbrev')), 'new package was rolled back')
+  t.notOk(fs.existsSync(path.join(npm.prefix, 'node_modules', 'old.txt')), 'ci removed the old tree first')
+})
+
 t.test('ci with lockfile-only orphans', async t => {
   tspawk(t)
   const testOrphan = async (t, {
