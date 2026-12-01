@@ -1,9 +1,10 @@
 const { join } = require('node:path')
 const { depth } = require('treeverse')
+const { getPaths: getBinPaths } = require('bin-links')
 const crypto = require('node:crypto')
 const { IsolatedNode, IsolatedLink } = require('../isolated-classes.js')
 const nameFromFolder = require('@npmcli/name-from-folder')
-const { carryRegistryPackageName, getRegistryPackageName } = require('../registry-package-name.js')
+const { carryRegistryPackageNames, getRegistryPackageNames } = require('../registry-package-name.js')
 
 // generate short hash key based on the dependency tree starting at this node
 const getKey = (startNode) => {
@@ -13,8 +14,10 @@ const getKey = (startNode) => {
     tree: startNode,
     getChildren: node => node.dependencies,
     visit: node => {
+      const names = node.isRegistryDependency && getRegistryPackageNames(node)
+      const identity = names?.size === 1 ? names.values().next().value : names ? [...names].sort() : null
       const registry = node.isRegistryDependency
-        ? `::registry:${JSON.stringify([getRegistryPackageName(node), node.integrity])}`
+        ? `::registry:${JSON.stringify([identity, node.integrity])}`
         : ''
       branch.push(`${node.packageName}@${node.version}${registry}`)
       // a patch changes the materialized contents, so it must change the store key.
@@ -64,7 +67,7 @@ module.exports = cls => class IsolatedReifier extends cls {
       root,
     })
     newChild.integrity = node.integrity
-    carryRegistryPackageName(node, newChild)
+    carryRegistryPackageNames(node, newChild)
     // XXX top is from place-dep not lib/node.js
     newChild.top = { path: this.idealGraph.localPath }
     root.children.set(newChild.location, newChild)
@@ -168,11 +171,9 @@ module.exports = cls => class IsolatedReifier extends cls {
     result.resolved = node.resolved
     result.version = node.version
     result.integrity = node.integrity
-    // Carry the source node's registry-dependency flag so the store node retains it.
-    // IsolatedNode has no edges to recompute it from, and reify's registry-tarball allow-remote exemption depends on it.
+    // Store nodes cannot recompute registry metadata from their synthetic edges.
     result.isRegistryDependency = node.isRegistryDependency
-    // Package metadata is not a trusted identity source, so preserve the name derived from source edges.
-    carryRegistryPackageName(node, result)
+    carryRegistryPackageNames(node, result)
     // Same reasoning for allow-remote=root: the store node has no edgesIn, so capture from the source node whether it satisfies a valid edge from the project root or a workspace.
     result.isRootDependency = [...node.edgesIn].some(e =>
       e.valid && (e.from?.isProjectRoot || e.from?.isWorkspace)
@@ -444,11 +445,12 @@ module.exports = cls => class IsolatedReifier extends cls {
       return
     }
 
-    if (dep.package.bin) {
-      for (const bn in dep.package.bin) {
-        target.binPaths.push(join(dep.root.localPath, nmFolder, '.bin', bn))
-      }
-    }
+    target.binPaths.push(...getBinPaths({
+      pkg: dep.package,
+      path: join(dep.root.localPath, nmFolder, dep.name),
+      global: false,
+      top: false,
+    }))
 
     const pkg = {
       _id: dep.package._id,

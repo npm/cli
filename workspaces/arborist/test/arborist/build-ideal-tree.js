@@ -6,6 +6,7 @@ if (process.platform === 'win32') {
 
 const { join, basename, resolve, relative } = require('node:path')
 const pacote = require('pacote')
+const { get: getFetcher } = require('pacote/lib/fetcher.js')
 const t = require('tap')
 const Arborist = require('../..')
 const fixtures = resolve(__dirname, '../fixtures')
@@ -393,6 +394,268 @@ t.test('bundle deps example 1, complete:true', async t => {
     add: ['@isaacs/testing-bundledeps'],
     complete: true,
   }), 'no missing deps, because complete: true, add dep, save bundled')
+})
+
+t.test('complete build allows registry tarballs with allowRemote=none', async t => {
+  const path = resolve(fixtures, 'testing-bundledeps-empty')
+  createRegistry(t, true)
+
+  await t.resolves(buildIdeal(path, {
+    complete: true,
+    allowRemote: 'none',
+  }))
+})
+
+t.test('complete build extracts from a rewritten registry URL', async t => {
+  const name = '@isaacs/testing-bundledeps'
+  const originalResolved =
+    'https://registry.npmjs.org/npm/b/@isaacs/testing-bundledeps/-/testing-bundledeps-1.0.0.tgz'
+  const rewrittenResolved =
+    'https://mirror.example.com/npm/a/@isaacs/testing-bundledeps/-/testing-bundledeps-1.0.0.tgz'
+  const integrity =
+    'sha512-P8AF2FoTfHOPGY6W53FHVg9mza6ipzkppAwnbnNNkPaLQIEFTpx3U95ir1AKqmub7nTi115Qi6zHiqJzGe5Cqg=='
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { [name]: '1.0.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root',
+          version: '1.0.0',
+          dependencies: { [name]: '1.0.0' },
+        },
+        [`node_modules/${name}`]: {
+          version: '1.0.0',
+          resolved: originalResolved,
+          integrity,
+          dependencies: {
+            bundled: '1.0.0',
+          },
+          bundleDependencies: [
+            'bundled',
+          ],
+        },
+      },
+    }),
+  })
+
+  const extract = pacote.extract
+  t.teardown(() => {
+    pacote.extract = extract
+  })
+  pacote.extract = (uri, dir, options) => {
+    t.equal(uri, rewrittenResolved, 'extracts from the configured mirror')
+    t.equal(options.resolved, rewrittenResolved, 'passes the rewritten resolved option')
+    pacote.extract = extract
+    fs.mkdirSync(resolve(dir, 'node_modules/bundled'), { recursive: true })
+    fs.writeFileSync(resolve(dir, 'package.json'), JSON.stringify({
+      name,
+      version: '1.0.0',
+      dependencies: { bundled: '1.0.0' },
+      bundleDependencies: ['bundled'],
+    }))
+    fs.writeFileSync(resolve(dir, 'node_modules/bundled/package.json'), JSON.stringify({
+      name: 'bundled',
+      version: '1.0.0',
+    }))
+  }
+
+  await t.resolves(buildIdeal(path, {
+    complete: true,
+    allowRemote: 'none',
+    registry: 'https://mirror.example.com/npm/a',
+    replaceRegistryHost: 'https://registry.npmjs.org/npm/b',
+  }))
+})
+
+t.test('complete build does not exempt remote tarballs', async t => {
+  const name = 'remote-bundle'
+  const resolved = 'https://remote.example.com/remote-bundle-1.0.0.tgz'
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { [name]: '1.0.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root',
+          version: '1.0.0',
+          dependencies: { [name]: '1.0.0' },
+        },
+        [`node_modules/${name}`]: {
+          version: '1.0.0',
+          resolved,
+          integrity: 'sha512-test',
+          dependencies: { bundled: '1.0.0' },
+          bundleDependencies: ['bundled'],
+        },
+      },
+    }),
+  })
+
+  const extract = pacote.extract
+  t.teardown(() => {
+    pacote.extract = extract
+  })
+  pacote.extract = (uri, dir, options) => {
+    t.equal(uri, resolved, 'keeps remote tarball URL unchanged')
+    t.equal(options.allowRemote, 'none', 'does not grant registry exemption')
+    pacote.extract = extract
+    fs.mkdirSync(resolve(dir, 'node_modules/bundled'), { recursive: true })
+    fs.writeFileSync(resolve(dir, 'package.json'), JSON.stringify({
+      name,
+      version: '1.0.0',
+      dependencies: { bundled: '1.0.0' },
+      bundleDependencies: ['bundled'],
+    }))
+    fs.writeFileSync(resolve(dir, 'node_modules/bundled/package.json'), JSON.stringify({
+      name: 'bundled',
+      version: '1.0.0',
+    }))
+  }
+
+  await t.resolves(buildIdeal(path, {
+    complete: true,
+    allowRemote: 'none',
+  }))
+})
+
+t.test('complete builds preserve source and registry policy boundaries', async t => {
+  const privateRegistry = {
+    registry: 'https://default.example.com/',
+    '@private:registry': 'https://private.example.com/',
+    replaceRegistryHost: 'never',
+    allowRemote: 'none',
+  }
+  const file = `file:${resolve(__dirname, 'local-bundle.tgz')}`
+  const git = 'git+https://git.example.com/local-bundle.git#0123456789012345678901234567890123456789'
+  const cases = [
+    {
+      title: 'scoped registry URL is not rewritten again by pacote',
+      name: '@scope/pkg',
+      spec: '1.0.0',
+      resolved: 'https://scope.example.com:8443/pkg-1.0.0.tgz',
+      options: {
+        registry: 'https://default.example.com/',
+        '@scope:registry': 'https://scope.example.com:8443/',
+        replaceRegistryHost: 'scope.example.com:8443',
+        allowRemote: 'none',
+      },
+      allowRemote: 'all',
+    },
+    {
+      title: 'scoped alias is allowed from its target registry',
+      name: 'alias',
+      packageName: '@private/pkg',
+      spec: 'npm:@private/pkg@1',
+      resolved: 'https://private.example.com/pkg-1.0.0.tgz',
+      options: privateRegistry,
+      allowRemote: 'all',
+    },
+    {
+      title: 'scoped alias cannot exempt a default-registry URL',
+      name: 'alias',
+      packageName: '@private/pkg',
+      spec: 'npm:@private/pkg@1',
+      resolved: 'https://default.example.com/pkg-1.0.0.tgz',
+      options: privateRegistry,
+      allowRemote: 'none',
+      error: 'EALLOWREMOTE',
+    },
+    ...[
+      { title: 'local file source is not rewritten', resolved: file },
+      { title: 'Git repository source is not rewritten', resolved: git },
+    ].map(source => ({
+      ...source,
+      name: 'local-bundle',
+      spec: source.resolved,
+      options: {
+        registry: 'https://mirror.example.com/npm/',
+        replaceRegistryHost: 'always',
+        allowRemote: 'none',
+      },
+      allowRemote: 'none',
+    })),
+    {
+      title: 'full-URL replacement leaves another port unchanged',
+      name: 'pkg',
+      spec: '1.0.0',
+      resolved: 'https://old.example.com:9443/npm/pkg-1.0.0.tgz',
+      options: {
+        registry: 'https://mirror.example.com/npm/',
+        replaceRegistryHost: 'https://old.example.com:8443/npm',
+        allowRemote: 'all',
+      },
+      allowRemote: 'all',
+    },
+  ]
+  for (const { title, name, packageName = name, spec, resolved, options, allowRemote, error } of cases) {
+    await t.test(title, async t => {
+      new MockRegistry({ tap: t, registry: options.registry, strict: true })
+      const pkg = {
+        name: packageName,
+        version: '1.0.0',
+        dependencies: { bundled: '1.0.0' },
+        bundleDependencies: ['bundled'],
+      }
+      const root = {
+        name: 'root',
+        version: '1.0.0',
+        dependencies: { [name]: spec },
+      }
+      const path = t.testdir({
+        'package.json': JSON.stringify(root),
+        'package-lock.json': JSON.stringify({
+          name: root.name,
+          version: root.version,
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            '': root,
+            [`node_modules/${name}`]: { ...pkg, resolved },
+          },
+        }),
+      })
+      const extract = pacote.extract
+      t.teardown(() => {
+        pacote.extract = extract
+      })
+      pacote.extract = async (uri, dir, opts) => {
+        t.equal(uri, resolved, 'extracts the intended source')
+        t.equal(opts.resolved, resolved, 'passes the same resolved URL')
+        t.equal(opts.allowRemote, allowRemote, 'preserves the source policy')
+        const fetcher = getFetcher(uri, opts)
+        if (npa(resolved).type === 'remote') {
+          t.equal(fetcher.resolved, resolved, 'pacote fetches the checked URL')
+        }
+        fs.mkdirSync(resolve(dir, 'node_modules/bundled'), { recursive: true })
+        fs.writeFileSync(resolve(dir, 'package.json'), JSON.stringify(pkg))
+        fs.writeFileSync(resolve(dir, 'node_modules/bundled/package.json'), JSON.stringify({
+          name: 'bundled',
+          version: '1.0.0',
+        }))
+      }
+      const build = buildIdeal(path, { complete: true, ...options })
+      if (error) {
+        await t.rejects(build, { code: error })
+      } else {
+        await t.resolves(build)
+      }
+    })
+  }
 })
 
 t.test('bundle deps example 2', async t => {
@@ -5434,4 +5697,75 @@ t.test('incomplete manifest from proxy registry prunes optional dep (#9342)', as
   t.equal(aixNode.inert, true, 'incomplete optional dep is marked inert')
   t.equal(aixNode.errors[0].code, 'EINCOMPLETEMANIFEST',
     'node has EINCOMPLETEMANIFEST error')
+})
+
+t.test('unresolvable dep that is also a peer target reports the load failure, not ERESOLVE', async t => {
+  const registry = createRegistry(t, false)
+
+  const reactManifest = registry.manifest({ name: 'react', versions: ['18.2.0'] })
+  await registry.package({ manifest: reactManifest, times: 3 })
+
+  const reactDomManifest = registry.manifest({
+    name: 'react-dom',
+    packuments: [{ version: '18.2.0', peerDependencies: { react: '^18.2.0' } }],
+  })
+  await registry.package({ manifest: reactDomManifest })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      dependencies: { react: '^99.0.0', 'react-dom': '18.2.0' },
+    }),
+  })
+
+  await t.rejects(buildIdeal(path), { code: 'ETARGET' })
+})
+
+t.test('unresolvable dep already placed in a peer set reports the load failure, not ERESOLVE', async t => {
+  const registry = createRegistry(t, false)
+
+  const aManifest = registry.manifest({
+    name: 'a',
+    packuments: [{ version: '1.0.0', peerDependencies: { b: '^1.0.0', x: '^1.0.0' } }],
+  })
+  await registry.package({ manifest: aManifest })
+
+  const bManifest = registry.manifest({
+    name: 'b',
+    packuments: [{ version: '1.0.0', peerDependencies: { x: '^1.0.0' } }],
+  })
+  await registry.package({ manifest: bManifest })
+
+  const xManifest = registry.manifest({ name: 'x' })
+  await registry.package({ manifest: xManifest, times: 3 })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      dependencies: { a: '1.0.0', x: '^99.0.0' },
+    }),
+  })
+
+  await t.rejects(buildIdeal(path), { code: 'ETARGET' })
+})
+
+t.test('unresolvable optional dep drops its optional peer dependent instead of ERESOLVE', async t => {
+  const registry = createRegistry(t, false)
+
+  const reactManifest = registry.manifest({ name: 'react', versions: ['18.2.0'] })
+  await registry.package({ manifest: reactManifest, times: 3 })
+
+  const reactDomManifest = registry.manifest({
+    name: 'react-dom',
+    packuments: [{ version: '18.2.0', peerDependencies: { react: '^18.2.0' } }],
+  })
+  await registry.package({ manifest: reactDomManifest })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      optionalDependencies: { react: '^99.0.0', 'react-dom': '18.2.0' },
+    }),
+  })
+
+  const tree = await buildIdeal(path)
+  t.ok(tree.children.get('react').inert, 'failed react is inert')
+  t.ok(tree.children.get('react-dom').inert, 'react-dom is inert with its missing peer')
 })

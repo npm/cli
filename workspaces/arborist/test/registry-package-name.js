@@ -1,6 +1,6 @@
 const t = require('tap')
 const {
-  carryRegistryPackageName,
+  carryRegistryPackageNames,
   getRegistryPackageName,
 } = require('../lib/registry-package-name.js')
 const Node = require('../lib/node.js')
@@ -167,7 +167,7 @@ t.equal(
 
 const source = node(edge('hoek', 'npm:@npm/hoek@6.1.4'))
 const isolated = node()
-carryRegistryPackageName(source, isolated)
+carryRegistryPackageNames(source, isolated)
 t.equal(
   getRegistryPackageName(isolated),
   '@npm/hoek',
@@ -175,12 +175,12 @@ t.equal(
 )
 
 const storeNode = node()
-carryRegistryPackageName(isolated, storeNode)
+carryRegistryPackageNames(isolated, storeNode)
 t.equal(getRegistryPackageName(storeNode), '@npm/hoek', 'carries through both linked transformations')
 
 const untrusted = node()
 const misleading = node(edge('trusted', '1.0.0'))
-carryRegistryPackageName(untrusted, misleading)
+carryRegistryPackageNames(untrusted, misleading)
 t.equal(getRegistryPackageName(misleading), null, 'a carried failure cannot be replaced by synthetic edges')
 
 t.test('real aliases satisfy regular and optional peers', t => {

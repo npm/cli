@@ -1,6 +1,5 @@
 // mixin implementing the reify method
 const PackageJson = require('@npmcli/package-json')
-const hgi = require('hosted-git-info')
 const npa = require('npm-package-arg')
 const packageContents = require('@npmcli/installed-package-contents')
 const pacote = require('pacote')
@@ -18,6 +17,10 @@ const { subset, intersects } = require('semver')
 const { walkUp } = require('walk-up-path')
 
 const AuditReport = require('../audit-report.js')
+const {
+  isRegistryResolvedTarball,
+  registryResolved,
+} = require('../registry-resolved.js')
 const Diff = require('../diff.js')
 const calcDepFlags = require('../calc-dep-flags.js')
 const debug = require('../debug.js')
@@ -713,15 +716,17 @@ module.exports = cls => class Reifier extends cls {
       // Do the best with what we have, or else remove it from the tree
       // entirely, since we can't possibly reify it.
       let res = null
+      let resolved = node.resolved
       let registryTarballExemption = false
       if (node.resolved) {
-        const registryResolved = this.#registryResolved(node.resolved)
-        if (registryResolved) {
+        resolved = registryResolved(node.resolved, this.options)
+        if (resolved) {
           const registryPackageName = getRegistryPackageName(node)
-          registryTarballExemption = !remoteAllowed && !!registryPackageName &&
-            await this.#isRegistryResolvedTarball(node, registryPackageName)
+          registryTarballExemption = isRegistryResolvedTarball(node, this.options) ||
+            (!remoteAllowed && !!registryPackageName &&
+              await this.#isRegistryResolvedTarball(node, registryPackageName))
           const packageName = registryPackageName || node.name
-          res = `${packageName}@${registryResolved}`
+          res = `${packageName}@${resolved}`
         }
       } else if (node.package.name && node.version) {
         res = `${node.package.name}@${node.version}`
@@ -752,7 +757,7 @@ module.exports = cls => class Reifier extends cls {
       })
       await pacote.extract(res, node.path, {
         ...this.options,
-        resolved: node.resolved,
+        resolved,
         integrity: node.integrity,
         // A node counts as "root" for allow-* enforcement if it satisfies at least one valid dependency edge declared by the project root or a workspace.
         // node.parent is unsafe here: after hoisting, transitive packages can have the project root as their tree parent.
@@ -1011,8 +1016,8 @@ module.exports = cls => class Reifier extends cls {
     let registry
     try {
       // Match the effective fetch URL, not the raw lockfile value.
-      // #registryResolved applies replace-registry-host, rewriting a public-registry pin to the configured proxy/mirror so it matches.
-      resolvedURL = new URL(this.#registryResolved(node.resolved))
+      // registryResolved applies replace-registry-host before comparing URLs.
+      resolvedURL = new URL(registryResolved(node.resolved, this.options))
       registry = new URL(pickRegistry(npa(packageName), this.options))
     } catch {
       return false
@@ -1039,7 +1044,7 @@ module.exports = cls => class Reifier extends cls {
       if (!evidence) {
         return false
       }
-      const advertisedURL = new URL(this.#registryResolved(evidence.tarball))
+      const advertisedURL = new URL(registryResolved(evidence.tarball, this.options))
       advertisedURL.hash = ''
       resolvedURL.hash = ''
       if (advertisedURL.href !== resolvedURL.href) {
@@ -1085,59 +1090,6 @@ module.exports = cls => class Reifier extends cls {
     } catch (error) {
       log.verbose('reify', 'unable to verify registry tarball metadata', error)
       return false
-    }
-  }
-
-  #registryResolved (resolved) {
-    // the default registry url is a magic value meaning "the currently
-    // configured registry".
-    // `resolved` must never be falsey.
-    //
-    // XXX: use a magic string that isn't also a valid value, like
-    // ${REGISTRY} or something.  This has to be threaded through the
-    // Shrinkwrap and Node classes carefully, so for now, just treat
-    // the default reg as the magical animal that it has been.
-    try {
-      const resolvedURL = hgi.parseUrl(resolved)
-      const registryURL = new URL(this.registry)
-      const registryPath = registryURL.pathname.replace(/\/$/, '')
-
-      let matchURL = null
-      try {
-        matchURL = new URL(this.options.replaceRegistryHost)
-      } catch {
-        // keep matchURL null
-      }
-
-      const matchHost = matchURL?.hostname ?? this.options.replaceRegistryHost
-      const matchPath = matchURL?.pathname.replace(/\/$/, '') ?? null
-      const hasPathPrefix = (pathname, prefix) =>
-        pathname === prefix || pathname.startsWith(`${prefix}/`)
-
-      const hostMatches = this.options.replaceRegistryHost === 'always' || matchHost === resolvedURL.hostname
-      const pathMatches = !matchPath || hasPathPrefix(resolvedURL.pathname, matchPath)
-
-      if (!hostMatches || !pathMatches) {
-        return resolved
-      }
-
-      resolvedURL.protocol = registryURL.protocol
-      resolvedURL.hostname = registryURL.hostname
-      resolvedURL.port = registryURL.port
-
-      if (matchPath) {
-        // full-URL prefix: swap old path prefix for the registry path
-        resolvedURL.pathname = registryPath + resolvedURL.pathname.slice(matchPath.length)
-      } else if (registryPath && !hasPathPrefix(resolvedURL.pathname, registryPath)) {
-        // host-only: prepend registry path if not already present
-        resolvedURL.pathname = registryPath + resolvedURL.pathname
-      }
-
-      return resolvedURL.toString()
-    } catch {
-      // if we could not parse the url at all then returning nothing
-      // here means it will get removed from the tree in the next step
-      return undefined
     }
   }
 

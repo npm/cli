@@ -638,6 +638,101 @@ t.test('optional dependency failures', async t => {
   }
 })
 
+for (const installStrategy of ['hoisted', 'linked']) {
+  t.test(`${installStrategy} optional extraction failure keeps traversal bin paths inside the project`, async t => {
+    const sentinelName = `arborist-bin-path-sentinel-${installStrategy}`
+    const path = t.testdir({
+      'package.json': JSON.stringify({
+        optionalDependencies: {
+          abbrev: '1.1.1',
+        },
+      }),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            optionalDependencies: {
+              abbrev: '1.1.1',
+            },
+          },
+          'node_modules/abbrev': {
+            version: '1.1.1',
+            resolved: 'https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz',
+            optional: true,
+            bin: {
+              [`../../../${sentinelName}`]: 'bin/abbrev.js',
+            },
+          },
+        },
+      }),
+    })
+    const sentinel = resolve(path, '..', sentinelName)
+    fs.mkdirSync(sentinel)
+    fs.writeFileSync(resolve(sentinel, 'keep'), 'keep')
+    t.teardown(() => fsp.rm(sentinel, { recursive: true, force: true }))
+    const registry = createRegistry(t)
+    registry.nock.get('/abbrev/-/abbrev-1.1.1.tgz').reply(404, { error: 'not found' })
+
+    await reify(path, {
+      ignoreScripts: true,
+      installStrategy,
+    })
+
+    t.throws(() => fs.lstatSync(resolve(path, 'node_modules/abbrev')),
+      { code: 'ENOENT' }, 'failed optional dependency is not installed')
+    t.equal(fs.readFileSync(resolve(sentinel, 'keep'), 'utf8'), 'keep',
+      'optional dependency cleanup does not remove the external sentinel')
+  })
+}
+
+t.test('linked ideal tree normalizes traversal bin paths', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      dependencies: {
+        abbrev: '1.1.1',
+      },
+    }),
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          dependencies: {
+            abbrev: '1.1.1',
+          },
+        },
+        'node_modules/abbrev': {
+          version: '1.1.1',
+          resolved: 'https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz',
+          integrity: 'sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==',
+          bin: {
+            '../../../sentinel': 'bin/abbrev.js',
+          },
+        },
+      },
+    }),
+  })
+  const arb = newArb({
+    path,
+    installStrategy: 'linked',
+    packageLockOnly: true,
+  })
+
+  await arb.buildIdealTree()
+  const isolatedTree = await arb.createIsolatedTree()
+  const target = isolatedTree.children.get(join('node_modules', 'abbrev')).target
+  const binPath = resolve(path, 'node_modules/.bin/sentinel')
+
+  t.strictSame(target.binPaths, [
+    binPath,
+    ...(process.platform !== 'win32' ? [] : [
+      `${binPath}.cmd`,
+      `${binPath}.ps1`,
+    ]),
+  ])
+})
+
 t.test('failure to fetch prod dep is failure', async t => {
   createRegistry(t, true)
   t.rejects(printReified(fixture(t, 'prod-dep-tgz-missing')))
@@ -4654,6 +4749,135 @@ t.test('should preserve exact ranges, missing actual tree', async (t) => {
     await t.resolves(arb.reify(), 'verified sibling-path tarball is allowed under linked strategy')
   })
 
+  t.test('reify preserves checked scoped URLs and alias identity', async t => {
+    const pacote = require('pacote')
+    const { get: getFetcher } = require('pacote/lib/fetcher.js')
+    const options = {
+      registry: 'https://default.example.com/',
+      '@private:registry': 'https://private.example.com/',
+      replaceRegistryHost: 'never',
+      allowRemote: 'none',
+    }
+    for (const entry of [
+      {
+        title: 'scoped URL is not replaced again',
+        name: '@scope/pkg',
+        spec: '1.0.0',
+        resolved: 'https://scope.example.com:8443/pkg-1.0.0.tgz',
+        options: {
+          registry: 'https://default.example.com/',
+          '@scope:registry': 'https://scope.example.com:8443/',
+          replaceRegistryHost: 'scope.example.com:8443',
+          allowRemote: 'none',
+        },
+      },
+      ...['hoisted', 'linked'].map(installStrategy => ({
+        title: `private alias under ${installStrategy}`,
+        name: 'alias',
+        packageName: '@private/pkg',
+        spec: 'npm:@private/pkg@1',
+        resolved: 'https://private.example.com/pkg-1.0.0.tgz',
+        options: { ...options, installStrategy },
+      })),
+      ...['hoisted', 'linked'].flatMap(installStrategy => [
+        {
+          title: `different transitive alias targets under ${installStrategy}`,
+          name: 'alias',
+          packageName: 'first',
+          resolved: 'https://default.example.com/first-1.0.0.tgz',
+          dependencies: { a: '1', b: '1' },
+          consumers: { a: { alias: 'npm:first@1' }, b: { alias: 'npm:second@1' } },
+          options: { ...options, installStrategy },
+        },
+        {
+          title: `different root and transitive alias targets under ${installStrategy}`,
+          name: 'alias',
+          packageName: 'first',
+          resolved: 'https://default.example.com/first-1.0.0.tgz',
+          dependencies: { alias: 'npm:first@1', a: '1' },
+          consumers: { a: { alias: 'npm:second@1' } },
+          options: { ...options, installStrategy },
+        },
+        {
+          title: `transitive shared alias under ${installStrategy}`,
+          name: 'alias',
+          packageName: 'target',
+          resolved: 'https://default.example.com/target-1.0.0.tgz',
+          dependencies: { a: '1', b: '1' },
+          consumers: { a: { alias: 'npm:target@1' }, b: { alias: '*' } },
+          options: { ...options, installStrategy },
+        },
+        {
+          title: `root ordinary declaration with transitive alias under ${installStrategy}`,
+          name: 'alias',
+          packageName: 'target',
+          resolved: 'https://default.example.com/target-1.0.0.tgz',
+          dependencies: { alias: '*', a: '1' },
+          consumers: { a: { alias: 'npm:target@1' } },
+          options: { ...options, installStrategy },
+        },
+      ]),
+    ]) {
+      await t.test(entry.title, async t => {
+        new MockRegistry({ tap: t, registry: entry.options.registry, strict: true })
+        const pkg = { name: entry.packageName || entry.name, version: '1.0.0' }
+        const root = {
+          name: 'root',
+          version: '1.0.0',
+          dependencies: entry.dependencies || { [entry.name]: entry.spec },
+        }
+        const packages = {
+          '': root,
+          [`node_modules/${entry.name}`]: { ...pkg, resolved: entry.resolved },
+        }
+        const packagesByURL = new Map([[entry.resolved, pkg]])
+        for (const [name, dependencies] of Object.entries(entry.consumers || {})) {
+          const consumer = { name, version: '1.0.0', dependencies }
+          const resolved = `${entry.options.registry}${name}-1.0.0.tgz`
+          packages[`node_modules/${name}`] = { ...consumer, resolved }
+          packagesByURL.set(resolved, consumer)
+        }
+        const path = t.testdir({
+          'package.json': JSON.stringify(root),
+          'package-lock.json': JSON.stringify({
+            name: root.name,
+            version: root.version,
+            lockfileVersion: 3,
+            requires: true,
+            packages,
+          }),
+        })
+        let extractions = 0
+        const CaseArborist = t.mock('../..', {
+          ...mocks,
+          '../../lib/debug.js': mockDebug,
+          pacote: {
+            ...pacote,
+            extract: async (uri, dir, opts) => {
+              extractions++
+              const fetcher = getFetcher(uri, opts)
+              t.ok(packagesByURL.has(fetcher.resolved), 'fetches an approved registry URL')
+              t.equal(opts.resolved, fetcher.resolved, 'passes the same effective resolved URL')
+              fs.mkdirSync(dir, { recursive: true })
+              fs.writeFileSync(
+                resolve(dir, 'package.json'),
+                JSON.stringify(packagesByURL.get(fetcher.resolved))
+              )
+            },
+          },
+        })
+        await t.resolves(new CaseArborist({
+          path,
+          cache: resolve(path, 'cache'),
+          audit: false,
+          ignoreScripts: true,
+          ...entry.options,
+        }).reify())
+        t.equal(extractions, packagesByURL.size, 'extracts each registry package once')
+      })
+    }
+  })
+
   t.test('allowRemote=root allows root-direct remote tarball under linked install strategy', async t => {
     // The linked strategy extracts store nodes as IsolatedNode, which has no edgesIn to recompute root-ness from.
     // isRootDependency must be carried from the source tree node, otherwise allow-remote=root mis-fires on a genuine remote tarball that is a direct dep of the project root.
@@ -4944,6 +5168,46 @@ t.test('allowRemote registry evidence integration', async t => {
     t.equal(parents.length, 2, 'different dependency identities keep their parent stores separate')
     t.same(new Set(parents.flatMap(node => [...node.edgesOut.keys()])), new Set(['a', 'b']),
       'each parent keeps its own dependency branch')
+  })
+
+  await t.test('linked store keys distinguish shared alias identity sets', async t => {
+    const path = t.testdir()
+    const root = new Node({
+      path,
+      pkg: { name: 'project', dependencies: { left: '1.0.0', right: '1.0.0' } },
+    })
+    for (const [name, otherTarget] of [['left', 'second'], ['right', 'third']]) {
+      const parent = new Node({
+        name,
+        parent: root,
+        resolved: `${registry}${name}.tgz`,
+        pkg: {
+          name,
+          version: '1.0.0',
+          dependencies: { alias: 'npm:first@1.0.0', consumer: '1.0.0' },
+        },
+      })
+      const target = new Node({
+        name: 'alias',
+        parent,
+        resolved: tarballURL,
+        pkg: { name: 'first', version: '1.0.0' },
+      })
+      new Node({
+        name: 'consumer',
+        parent,
+        resolved: `${registry}consumer.tgz`,
+        pkg: { name: 'consumer', version: '1.0.0', dependencies: { alias: `npm:${otherTarget}@1.0.0` } },
+      })
+      t.same([...target.edgesIn].map(edge => edge.valid), [true, true],
+        'both alias declarations select the shared slot')
+    }
+    const arb = newArb({ path, installStrategy: 'linked' })
+    arb.idealTree = root
+    const isolated = await arb.createIsolatedTree()
+    const targets = [...isolated.inventory.values()]
+      .filter(node => node.isInStore && node.packageName === 'first')
+    t.equal(targets.length, 2, 'different identity sets keep their store entries separate')
   })
 
   await t.test('linked store keys preserve distinct locked integrity values', async t => {

@@ -4,6 +4,10 @@ const PackageJson = require('@npmcli/package-json')
 const npa = require('npm-package-arg')
 const pacote = require('pacote')
 const cacache = require('cacache')
+const {
+  isRegistryResolvedTarball,
+  registryResolved,
+} = require('../registry-resolved.js')
 const { callLimit: promiseCallLimit } = require('promise-call-limit')
 const realpath = require('../../lib/realpath.js')
 const { resolve, dirname, sep } = require('node:path')
@@ -1042,11 +1046,18 @@ This is a one-time fix-up, please be patient...
       const Arborist = this.constructor
       const opt = { ...this.options }
       await cacache.tmp.withTmp(this.cache, opt, async path => {
-        await pacote.extract(node.resolved, path, {
+        const isRegistry = isRegistryResolvedTarball(node, this.options)
+        const resolved = registryResolved(node.resolved, this.options)
+
+        await pacote.extract(resolved, path, {
           ...opt,
           Arborist,
-          resolved: node.resolved,
+          resolved,
           integrity: node.integrity,
+          // pacote treats tarball URLs as remote, so allowRemote can reject registry tarballs.
+          // Override only when isRegistryResolvedTarball proves the effective URL is registry-mediated.
+          // Do not let pacote replace the checked URL again.
+          ...(isRegistry ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
         })
 
         await new Arborist({ ...this.options, path })
@@ -1664,7 +1675,7 @@ This is a one-time fix-up, please be patient...
           // allow it.  either we're overriding, or it's not something
           // that will be installed by default anyway, and we'll fail when
           // we get to the point where we need to, if we need to.
-          if (conflictOK || !required.has(dep)) {
+          if (conflictOK || !required.has(dep) || this.#loadFailures.has(dep)) {
             edge.peerConflicted = true
             continue
           }
@@ -1698,7 +1709,7 @@ This is a one-time fix-up, please be patient...
       // isn't also required, then there's a good chance we won't need it,
       // so allow it for now and let it conflict if it turns out to actually
       // be necessary for the installation.
-      if (conflictOK || !required.has(edge.from)) {
+      if (conflictOK || !required.has(edge.from) || this.#loadFailures.has(current)) {
         continue
       }
 
