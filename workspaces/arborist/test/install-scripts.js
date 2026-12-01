@@ -106,6 +106,11 @@ t.test('lockfile nodes honor gypfile false only for the installed version', asyn
     {}, 'the installed manifest opts out even when metadata says otherwise')
   t.strictSame(await getInstallScripts({ ...installed, package: { version: '2.0.0' } }),
     {}, 'a previous version cannot establish whether the new version has binding.gyp')
+  const enabledPath = t.testdir({
+    'package.json': JSON.stringify({ name: 'pkg', version: '1.0.0', gypfile: true }),
+  })
+  t.strictSame(await getInstallScripts({ ...node({ path: enabledPath }), package: { version: '1.0.0' } }),
+    { install: 'node-gyp rebuild' }, 'the installed version can enable the synthetic script')
 })
 
 t.test('lockfile nodes do not infer scripts from an unidentified installation', async t => {
