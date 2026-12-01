@@ -238,7 +238,9 @@ class AuditReport extends Map {
         }
       }
       vuln.fixAvailable = fixAvailable
-      vuln.fixBlockedByReleaseAge = fixAvailable === true && fixBlockedByReleaseAge
+      // keep a block found on an in-range edge even when another top edge
+      // needs --force: plain `npm audit fix` still re-resolves that edge.
+      vuln.fixBlockedByReleaseAge = fixBlockedByReleaseAge
     }
 
     // post-loop reconciliation: establish all via links

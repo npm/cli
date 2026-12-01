@@ -722,3 +722,38 @@ t.test('fixAvailable does not depend on advisory order', async t => {
     })
   }
 })
+
+t.test('release-age block on one top edge survives a forced fix on another', async t => {
+  // the root allows the fix, but it is newer than the cutoff. the workspace
+  // pins the vulnerable version, so it needs --force.
+  const registry = createRegistry(t)
+  registry.audit({
+    results: {
+      foo: [{ id: 1, url: 'https://foo', title: 'foo vuln', severity: 'high', vulnerable_versions: '1.0.0' }],
+    },
+  })
+  registry.package({
+    manifest: registry.manifest({ name: 'foo', versions: ['1.0.0', '1.0.1'] }),
+  })
+
+  const path = t.testdir()
+  const tree = new Node({
+    path,
+    pkg: { name: 'root', dependencies: { foo: '^1.0.0' } },
+    children: [{ pkg: { name: 'foo', version: '1.0.0' } }],
+    fsChildren: [{
+      path: resolve(path, 'packages/ws'),
+      pkg: { name: 'ws', version: '1.0.0', dependencies: { foo: '1.0.0' } },
+    }],
+  })
+
+  const report = await AuditReport.load(tree, {
+    registry: 'https://registry.npmjs.org',
+    before: new Date('2020-01-01'),
+  })
+  const vuln = report.get('foo')
+  t.strictSame(vuln.fixAvailable, { name: 'foo', version: '1.0.1', isSemVerMajor: false },
+    'workspace edge needs a forced fix')
+  t.match(vuln.fixBlockedByReleaseAge, { version: '1.0.1' },
+    'root edge release-age block is kept')
+})
