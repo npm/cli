@@ -226,11 +226,14 @@ module.exports = cls => class Builder extends cls {
       // project-root-relative policy key; the target carries the realpath
       // and link specs that script-allowed.js matches on (npm/cli#9498).
       // For non-links node.target === node, so registry deps are unaffected.
+      //
+      // Strict mode only turns unreviewed scripts into errors, so it must
+      // not change this decision. Code unpacked from a dependency's bundle
+      // never runs, even if it claims the identity of an approved package.
       const scriptsAllowed =
         this.options.dangerouslyAllowAllScripts ||
-        node.isWorkspace ||
-        (strict && this.#isStrictOwner(node)) ||
-        isScriptAllowed(node.target, this.options.allowScripts) === true
+        (!this.#isBundledPayload(node.target) &&
+          (node.isWorkspace || isScriptAllowed(node.target, this.options.allowScripts) === true))
       for (const [key, has] of Object.entries(tests)) {
         if (!has) {
           continue
@@ -244,6 +247,8 @@ module.exports = cls => class Builder extends cls {
     timeEnd()
   }
 
+  // Owner code is never reported as unreviewed. Its scripts still run only
+  // when the queue gate above allows them, exactly as in default mode.
   #isStrictOwner (node) {
     const target = node.target
     return node.isProjectRoot || target.isProjectRoot || target === target.root ||
@@ -354,20 +359,15 @@ module.exports = cls => class Builder extends cls {
 
     if (isGyp && this.options.strictAllowScripts &&
         !this.options.ignoreScripts && !this.options.dangerouslyAllowAllScripts) {
-      if (!this.#isStrictOwner(node) && isScriptAllowed(node.target, this.options.allowScripts) === false) {
+      if (!node.isWorkspace && isScriptAllowed(node.target, this.options.allowScripts) === false) {
         isGyp = false
       } else {
-        try {
-          const { content } = await PackageJson.normalize(node.path)
-          isGyp = content.gypfile !== false
-        } catch (er) {
-          if (er.code !== 'ENOENT' && er.code !== 'ENOTDIR') {
-            if (this.#doHandleOptionalFailure && node.optional) {
-              await this[_handleOptionalFailure](node, Promise.reject(er))
-              return
-            }
-            throw er
-          }
+        // The extracted manifest may opt out with gypfile: false. When it
+        // cannot be read, keep the same detection default mode uses.
+        const content = await PackageJson.normalize(node.path)
+          .then(({ content }) => content, () => null)
+        if (content?.gypfile === false) {
+          isGyp = false
         }
       }
     }

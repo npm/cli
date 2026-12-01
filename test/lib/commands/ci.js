@@ -517,6 +517,40 @@ t.test('ci with lockfile-only orphans', async t => {
   })
 })
 
+t.test('strict ci reports a policy error, not a parse error, for an unreadable stale manifest', async t => {
+  const project = { name: 'project', version: '1.0.0', dependencies: { dep: '1.0.0' } }
+  const { npm } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      audit: false,
+      'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    prefixDir: {
+      'package.json': JSON.stringify(project),
+      'package-lock.json': JSON.stringify({
+        name: project.name,
+        version: project.version,
+        lockfileVersion: 3,
+        packages: {
+          '': project,
+          'node_modules/dep': {
+            version: '1.0.0', resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+          },
+        },
+      }),
+      node_modules: { dep: { 'package.json': '{', 'binding.gyp': '{}' } },
+    },
+  })
+
+  await t.rejects(npm.exec('ci', []), {
+    code: 'ESTRICTALLOWSCRIPTS',
+    message: /dep@1\.0\.0 \(install: node-gyp rebuild\)/,
+  })
+  t.ok(fs.existsSync(path.join(npm.prefix, 'node_modules/dep/binding.gyp')),
+    'the check runs before the previous node_modules is removed')
+})
+
 t.test('should remove dirty node_modules with unhoisted workspace module', async t => {
   const { npm, registry, assert } = await loadMockNpm(t, {
     prefixDir: workspaceMock(t, {

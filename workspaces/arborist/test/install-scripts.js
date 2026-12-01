@@ -128,20 +128,11 @@ t.test('lockfile nodes do not infer scripts from an unidentified installation', 
   }
 })
 
-t.test('invalid installed manifests are not silently ignored when checking gypfile', async t => {
+t.test('an unreadable installed manifest keeps the default native detection', async t => {
   const getInstallScripts = mockGetInstallScripts(t, () => true)
   const path = t.testdir({ 'package.json': '{' })
-  await t.rejects(getInstallScripts({ ...node({ path }), package: { version: '1.0.0' } }), {
-    code: 'EJSONPARSE',
-  })
-})
-
-t.test('advisory enumeration survives an invalid installed manifest', async t => {
-  const getInstallScripts = mockGetInstallScripts(t, () => true)
-  const path = t.testdir({ 'package.json': '{' })
-  const installed = { ...node({ path }), package: { version: '1.0.0' } }
-  t.strictSame(await getInstallScripts(installed, { bestEffort: true }), {},
-    'the advisory does not infer a native script from an invalid manifest')
+  t.strictSame(await getInstallScripts({ ...node({ path }), package: { version: '1.0.0' } }),
+    { install: 'node-gyp rebuild' }, 'reading the manifest never fails the enumeration')
 })
 
 t.test('synthetic node-gyp suppressed when explicit install is present', async t => {

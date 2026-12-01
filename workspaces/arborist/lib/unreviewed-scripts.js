@@ -19,7 +19,6 @@ const collectUnreviewedScripts = async ({
   dangerouslyAllowAllScripts = false,
   includeWhenIgnored = false,
   skipExtraneous = false,
-  bestEffort = false,
 } = {}) => {
   // With ignore-scripts set, no scripts run, so execution callers bail out
   // here. approve/deny pass includeWhenIgnored so they keep listing
@@ -69,7 +68,7 @@ const collectUnreviewedScripts = async ({
       continue
     }
 
-    const scripts = await getInstallScripts(node, { bestEffort })
+    const scripts = await getInstallScripts(node)
     if (Object.keys(scripts).length === 0) {
       continue
     }

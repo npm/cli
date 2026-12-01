@@ -102,7 +102,8 @@ t.test('post-install reporting tolerates a malformed native manifest', async t =
   await t.resolves(reifyFinish(npm, {
     options: { global: false }, actualTree: { inventory: new Map([['dep', node]]) },
   }))
-  t.same(reportedScripts, [], 'the advisory does not report an unverified native script')
+  t.match(reportedScripts, [{ node: { name: 'dep' }, scripts: { install: 'node-gyp rebuild' } }],
+    'the advisory reports the native build that default mode blocks')
 })
 
 t.test('should not write if no global npm module', async t => {

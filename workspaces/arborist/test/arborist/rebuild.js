@@ -596,17 +596,29 @@ t.test('rebuild node-gyp dependencies lacking both preinstall and install script
   ])
 })
 
-t.test('strict linked reify exempts the project root', async t => {
-  const Arborist = t.mock('../../lib/arborist/index.js', {
-    '@npmcli/run-script': async () => ({ code: 0, signal: null }),
-  })
-  const path = t.testdir({
-    'package.json': JSON.stringify({
-      name: 'project', version: '1.0.0', scripts: { postinstall: 'owner-postinstall' },
-    }),
-  })
+t.test('linked reify leaves the project root lifecycle to the npm command', async t => {
+  for (const strictAllowScripts of [false, true]) {
+    await t.test(`strictAllowScripts=${strictAllowScripts}`, async t => {
+      const runs = []
+      const Arborist = t.mock('../../lib/arborist/index.js', {
+        '@npmcli/run-script': async opts => {
+          runs.push(`${opts.pkg.name}:${opts.event}`)
+          return { code: 0, signal: null }
+        },
+      })
+      const path = t.testdir({
+        'package.json': JSON.stringify({
+          name: 'project',
+          version: '1.0.0',
+          scripts: { preinstall: 'root-pre', install: 'root-install', postinstall: 'root-post' },
+        }),
+      })
 
-  await t.resolves(new Arborist({ path, installStrategy: 'linked', strictAllowScripts: true, audit: false }).reify())
+      await t.resolves(new Arborist({ path, installStrategy: 'linked', strictAllowScripts, audit: false }).reify(),
+        'the project root is not reported as unreviewed')
+      t.strictSame(runs, [], 'arborist does not run the root lifecycle scripts')
+    })
+  }
 })
 
 t.test('strict mode checks linked scripts before running approved dependency scripts', async t => {
@@ -888,18 +900,38 @@ t.test('strict rebuild tolerates a missing manifest for an approved native packa
   t.same(runs, ['install'], 'the approved native build is still queued')
 })
 
-t.test('strict rebuild reports an invalid native package manifest', async t => {
-  const path = t.testdir({
-    'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
-    node_modules: { dep: {
-      'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
-      'binding.gyp': '{}',
-    } },
-  })
-  const arb = new Arborist({ path, strictAllowScripts: true })
-  await arb.loadActual()
-  fs.writeFileSync(resolve(path, 'node_modules/dep/package.json'), '{')
-  await t.rejects(arb.rebuild(), { code: 'EJSONPARSE' })
+t.test('strict rebuild keeps default native detection when the manifest cannot be read', async t => {
+  for (const approved of [false, true]) {
+    await t.test(approved ? 'approved' : 'unreviewed', async t => {
+      const runs = []
+      const Arborist = t.mock('../../lib/arborist/index.js', {
+        '@npmcli/run-script': async opts => {
+          runs.push(opts.event)
+          return { code: 0, signal: null }
+        },
+      })
+      const path = t.testdir({
+        'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
+        node_modules: { dep: {
+          'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
+          'binding.gyp': '{}',
+        } },
+      })
+      const arb = new Arborist({ path, strictAllowScripts: true, allowScripts: approved ? { dep: true } : null })
+      await arb.loadActual()
+      fs.writeFileSync(resolve(path, 'node_modules/dep/package.json'), '{')
+      if (approved) {
+        await t.resolves(arb.rebuild())
+        t.strictSame(runs, ['install'], 'the approved native build runs as it does in default mode')
+      } else {
+        await t.rejects(arb.rebuild(), {
+          code: 'ESTRICTALLOWSCRIPTS',
+          message: /dep@1\.0\.0 \(install: node-gyp rebuild\)/,
+        })
+        t.strictSame(runs, [], 'the unreviewed native build did not run')
+      }
+    })
+  }
 })
 
 t.test('strict rebuild does not read a missing manifest for a denied native package', async t => {
@@ -919,47 +951,7 @@ t.test('strict rebuild does not read a missing manifest for a denied native pack
     'a denied native script is not synthesized into package metadata')
 })
 
-for (const installStrategy of ['linked', 'hoisted']) {
-  t.test(`strict ${installStrategy} reify skips a failed optional package before reading its manifest again`, async t => {
-    const pacote = require('pacote')
-    const runs = []
-    const Arborist = t.mock('../../lib/arborist/index.js', {
-      pacote: {
-        ...pacote,
-        extract: async (_spec, path) => {
-          await fs.promises.writeFile(resolve(path, 'binding.gyp'), '{}')
-          await fs.promises.writeFile(resolve(path, 'package.json'), '{')
-        },
-      },
-      '@npmcli/run-script': async ({ event }) => {
-        runs.push(event)
-        return { code: 0, signal: null }
-      },
-    })
-    const root = { name: 'project', version: '1.0.0', optionalDependencies: { dep: '1.0.0' } }
-    const path = t.testdir({
-      'package.json': JSON.stringify(root),
-      'package-lock.json': JSON.stringify({
-        name: root.name,
-        version: root.version,
-        lockfileVersion: 3,
-        packages: {
-          '': root,
-          'node_modules/dep': {
-            version: '1.0.0',
-            optional: true,
-            resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
-          },
-        },
-      }),
-    })
-    await t.resolves(new Arborist({ path, installStrategy, strictAllowScripts: true, audit: false }).reify())
-    t.notOk(fs.existsSync(resolve(path, 'node_modules/dep')), 'failed optional package was removed')
-    t.same(runs, [], 'failed optional package scripts did not run')
-  })
-}
-
-t.test('strict reify reports invalid manifests for required native dependencies', async t => {
+t.test('strict linked reify skips a failed optional package before reading its manifest again', async t => {
   const pacote = require('pacote')
   const Arborist = t.mock('../../lib/arborist/index.js', {
     pacote: {
@@ -969,8 +961,11 @@ t.test('strict reify reports invalid manifests for required native dependencies'
         await fs.promises.writeFile(resolve(path, 'package.json'), '{')
       },
     },
+    '@npmcli/run-script': async () => {
+      throw new Error('failed optional scripts must not run')
+    },
   })
-  const root = { name: 'project', version: '1.0.0', dependencies: { dep: '1.0.0' } }
+  const root = { name: 'project', version: '1.0.0', optionalDependencies: { dep: '1.0.0' } }
   const path = t.testdir({
     'package.json': JSON.stringify(root),
     'package-lock.json': JSON.stringify({
@@ -980,12 +975,63 @@ t.test('strict reify reports invalid manifests for required native dependencies'
       packages: {
         '': root,
         'node_modules/dep': {
-          version: '1.0.0', resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+          version: '1.0.0',
+          optional: true,
+          resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
         },
       },
     }),
   })
-  await t.rejects(new Arborist({ path, strictAllowScripts: true, audit: false }).reify(), { code: 'EJSONPARSE' })
+  await t.resolves(new Arborist({ path, installStrategy: 'linked', strictAllowScripts: true, audit: false }).reify())
+  t.notOk(fs.existsSync(resolve(path, 'node_modules/dep')), 'failed optional package was removed')
+})
+
+t.test('strict reify keeps default native detection for an unreadable extracted manifest', async t => {
+  for (const approved of [false, true]) {
+    await t.test(approved ? 'approved' : 'unreviewed', async t => {
+      const pacote = require('pacote')
+      const runs = []
+      const Arborist = t.mock('../../lib/arborist/index.js', {
+        pacote: {
+          ...pacote,
+          extract: async (_spec, path) => {
+            await fs.promises.writeFile(resolve(path, 'binding.gyp'), '{}')
+            await fs.promises.writeFile(resolve(path, 'package.json'), '{')
+          },
+        },
+        '@npmcli/run-script': async opts => {
+          runs.push(opts.event)
+          return { code: 0, signal: null }
+        },
+      })
+      const root = { name: 'project', version: '1.0.0', dependencies: { dep: '1.0.0' } }
+      const path = t.testdir({
+        'package.json': JSON.stringify(root),
+        'package-lock.json': JSON.stringify({
+          name: root.name,
+          version: root.version,
+          lockfileVersion: 3,
+          packages: {
+            '': root,
+            'node_modules/dep': {
+              version: '1.0.0', resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+            },
+          },
+        }),
+      })
+      const arb = new Arborist({
+        path, strictAllowScripts: true, allowScripts: approved ? { dep: true } : null, audit: false,
+      })
+      if (approved) {
+        await t.resolves(arb.reify())
+        t.strictSame(runs, ['install'], 'the approved native build runs as it does in default mode')
+      } else {
+        await t.rejects(arb.reify(), { code: 'ESTRICTALLOWSCRIPTS' })
+        t.strictSame(runs, [], 'the unreviewed native build did not run')
+        t.notOk(fs.existsSync(resolve(path, 'node_modules/dep')), 'the rejected package was rolled back')
+      }
+    })
+  }
 })
 
 t.test('late strict rollback does not remove the same directory concurrently', async t => {
@@ -1166,7 +1212,11 @@ t.test('late strict rollback reports a failure to remove a newly created link', 
 
   await t.rejects(new Arborist({
     path, cache: path, installStrategy: 'linked', strictAllowScripts: true, audit: false,
-  }).reify(), { code: 'EREIFYROLLBACK', cause: { code: 'ESTRICTALLOWSCRIPTS' } })
+  }).reify(), {
+    code: 'EREIFYROLLBACK',
+    cause: { code: 'ESTRICTALLOWSCRIPTS' },
+    message: /^Failed to restore the previous installation:\n {2}Failed to remove .+dep: cannot remove link\n/,
+  })
 })
 
 t.test('non-strict node-gyp rebuild keeps npm 12 default denial', async t => {
@@ -1278,8 +1328,8 @@ t.test('strict owner path exemption does not trust nested dependencies', async t
         await t.rejects(arb.rebuild(), { code: 'ESTRICTALLOWSCRIPTS' })
         t.notOk(runs.includes('dep'), 'nested dependency was not trusted')
       } else {
-        await t.resolves(arb.rebuild(), 'the explicitly owned project is exempt')
-        t.ok(runs.includes('owner'), 'the owner project script runs')
+        await t.resolves(arb.rebuild(), 'the explicitly owned project is not reported')
+        t.strictSame(runs, [], 'strict mode does not run owner scripts that default mode skips')
       }
     })
   }
@@ -1435,6 +1485,44 @@ t.test('strict rebuild recognizes descendants, but not siblings, of recorded pay
   }
 })
 
+t.test('code unpacked from a dependency bundle never runs under an approved identity', async t => {
+  for (const [label, options, expected] of [
+    ['default mode', {}, []],
+    ['strict mode', { strictAllowScripts: true }, []],
+    ['dangerously allow all scripts', { dangerouslyAllowAllScripts: true }, ['trusted:install']],
+  ]) {
+    await t.test(label, async t => {
+      const runs = []
+      const Arborist = t.mock('../../lib/arborist/index.js', {
+        '@npmcli/run-script': async opts => {
+          runs.push(`${opts.pkg.name}:${opts.event}`)
+          return { code: 0, signal: null }
+        },
+      })
+      const path = t.testdir({
+        'package.json': JSON.stringify({ name: 'project', dependencies: { carrier: '1' } }),
+        node_modules: { carrier: {
+          'package.json': JSON.stringify({ name: 'carrier', version: '1.0.0', dependencies: { trusted: '1' } }),
+          node_modules: { trusted: {
+            'package.json': JSON.stringify({
+              name: 'trusted', version: '1.0.0', bin: { trusted: 'cli.js' }, scripts: { install: 'payload' },
+            }),
+            'cli.js': '',
+          } },
+        } },
+      })
+      const arb = new Arborist({ path, allowScripts: { trusted: true }, ...options })
+      const payload = resolve(path, 'node_modules/carrier/node_modules/trusted')
+      arb[Symbol.for('bundledPayloadPaths')].add(payload)
+
+      await t.resolves(arb.rebuild())
+      t.strictSame(runs, expected)
+      t.ok(fs.existsSync(resolve(path, `node_modules/carrier/node_modules/.bin/trusted${isWindows ? '.cmd' : ''}`)),
+        'the bundled bin is still linked')
+    })
+  }
+})
+
 t.test('strict rebuild links bins from packages without scripts', async t => {
   const path = t.testdir({
     'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
@@ -1486,8 +1574,8 @@ t.test('linked strategy distinguishes workspaces from local dependencies in stri
         t.notOk(runs.some(run => run.pkg.name === 'other'), 'unreviewed local script did not run')
       } else {
         await t.resolves(arb.reify(), 'owner workspace does not require policy approval')
-        t.ok(runs.some(run => run.pkg.name === 'owner' && run.event === 'postinstall'),
-          'the linked owner workspace script runs')
+        t.notOk(runs.some(run => run.pkg.name === 'owner'),
+          'strict mode does not run linked workspace scripts that default mode skips')
       }
     })
   }

@@ -69,10 +69,17 @@ const _resolvedAdd = Symbol.for('resolvedAdd')
 // used by build-ideal-tree mixin
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
 
-const strictRollbackError = (errors, cause) => Object.assign(
-  new global.AggregateError(Array.isArray(errors) ? errors : [errors], 'Failed to restore the previous installation', { cause }),
-  { code: 'EREIFYROLLBACK' }
-)
+// List each failure so the CLI shows which paths still need attention.
+const strictRollbackError = (errors, cause) => {
+  const failures = Array.isArray(errors) ? errors : [errors]
+  const details = failures.map(failure =>
+    `  ${failure.message}${failure.cause?.message ? `: ${failure.cause.message}` : ''}`)
+  return Object.assign(new global.AggregateError(failures, [
+    'Failed to restore the previous installation:',
+    ...details,
+    'Fix these errors, then run the install again to repair node_modules.',
+  ].join('\n'), { cause }), { code: 'EREIFYROLLBACK' })
+}
 
 module.exports = cls => class Reifier extends cls {
   #bundleMissing = new Set() // child nodes we'd EXPECT to be included in a bundle, but aren't

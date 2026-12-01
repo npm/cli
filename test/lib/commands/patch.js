@@ -222,6 +222,7 @@ t.test('strict patch reports rollback failures and still restores the manifest',
     code: 'EPATCHROLLBACK',
     cause: { code: 'ESTRICTALLOWSCRIPTS' },
     errors: [{ cause: { code: 'EACCES' } }],
+    message: /^Failed to roll back patch changes:\n {2}Unable to restore .+\.patch: cannot remove patch\n/,
   })
   t.equal(fs.readFileSync(manifest, 'utf8'), before, 'manifest is restored despite patch removal failure')
   t.ok(fs.existsSync(patchFile), 'the patch remains when its removal fails')

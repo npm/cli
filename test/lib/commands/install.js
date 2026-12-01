@@ -17,6 +17,7 @@ const {
   workspaceMock,
 } = require('../../fixtures/mock-npm')
 const orphanFixture = require('../../fixtures/allow-scripts-orphan.js')
+const tmock = require('../../fixtures/tmock')
 
 // tspawk calls preventUnmatched which assures that no scripts run if we don't mock any
 const spawk = tspawk(t)
@@ -751,6 +752,51 @@ t.test('strict install honors gypfile false discovered in the tarball', async t 
       t.strictSame(lifecycleRuns, [
         'preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare',
       ], 'only the root lifecycle was dispatched on the repeat install')
+    })
+  }
+})
+
+t.test('linked strict install runs root lifecycle scripts only once', async t => {
+  for (const args of [[], ['./dep']]) {
+    await t.test(args.length ? 'install <pkg>' : 'bare install', async t => {
+      const rootRuns = []
+      const project = {}
+      const runScript = async opts => {
+        if ((opts.path === project.path || opts.pkg?.name === 'project') &&
+            ['preinstall', 'install', 'postinstall'].includes(opts.event)) {
+          rootRuns.push(opts.event)
+        }
+        return { code: 0, signal: null }
+      }
+      const { npm } = await loadMockNpm(t, {
+        config: ({ home, globalPrefix }) => ({
+          audit: false,
+          fund: false,
+          'strict-allow-scripts': true,
+          'install-strategy': 'linked',
+          userconfig: path.join(home, '.npmrc'),
+          globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+        }),
+        mocks: {
+          '@npmcli/run-script': runScript,
+          '@npmcli/arborist': tmock(t, '{ROOT}/workspaces/arborist/lib/arborist/index.js', {
+            '@npmcli/run-script': runScript,
+          }),
+        },
+        prefixDir: {
+          'package.json': JSON.stringify({
+            name: 'project',
+            version: '1.0.0',
+            scripts: { preinstall: 'root-pre', install: 'root-install', postinstall: 'root-post' },
+          }),
+          dep: { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+        },
+      })
+      project.path = npm.prefix
+
+      await npm.exec('install', args)
+      t.strictSame(rootRuns, args.length ? [] : ['preinstall', 'install', 'postinstall'],
+        'arborist does not repeat or add root lifecycle scripts')
     })
   }
 })
