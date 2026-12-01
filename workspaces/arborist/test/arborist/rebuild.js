@@ -644,27 +644,6 @@ t.test('strict mode honors local dependency approval in both install strategies'
         },
       })
 
-      t.test('strict reify reports errors inspecting an existing link', async t => {
-        const promises = require('node:fs/promises')
-        const failure = Object.assign(new Error('cannot inspect link'), { code: 'EACCES' })
-        const Arborist = t.mock('../../lib/arborist/index.js', {
-          'node:fs/promises': {
-            ...promises,
-            lstat: async file => {
-              if (file === link) {
-                throw failure
-              }
-              return promises.lstat(file)
-            },
-          },
-        })
-        const path = t.testdir({
-          'package.json': JSON.stringify({ name: 'project', dependencies: { other: 'file:other' } }),
-          other: { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0' }) },
-        })
-        const link = resolve(path, 'node_modules/other')
-        await t.rejects(new Arborist({ path, strictAllowScripts: true, audit: false }).reify(), failure)
-      })
       const path = t.testdir({
         'package.json': JSON.stringify({ name: 'project', dependencies: { other: 'file:other' } }),
         other: { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0', scripts: { postinstall: 'approved' } }) },
@@ -681,6 +660,28 @@ t.test('strict mode honors local dependency approval in both install strategies'
       t.ok(runs.some(run => run.pkg.name === 'other' && run.event === 'postinstall'), 'approved local script ran')
     })
   }
+})
+
+t.test('strict reify reports errors inspecting an existing link', async t => {
+  const promises = require('node:fs/promises')
+  const failure = Object.assign(new Error('cannot inspect link'), { code: 'EACCES' })
+  const Arborist = t.mock('../../lib/arborist/index.js', {
+    'node:fs/promises': {
+      ...promises,
+      lstat: async file => {
+        if (file === link) {
+          throw failure
+        }
+        return promises.lstat(file)
+      },
+    },
+  })
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'project', dependencies: { other: 'file:other' } }),
+    other: { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0' }) },
+  })
+  const link = resolve(path, 'node_modules/other')
+  await t.rejects(new Arborist({ path, strictAllowScripts: true, audit: false }).reify(), failure)
 })
 
 t.test('strict mode rejects an unreviewed synthetic node-gyp install', async t => {
@@ -1211,17 +1212,6 @@ t.test('strict mode does not trust a payload nested in a root bundle dependency'
     },
   })
 
-  t.test('strict rebuild recognizes paths recorded as bundled payloads', async t => {
-    const path = t.testdir({
-      'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
-      node_modules: { dep: {
-        'package.json': JSON.stringify({ name: 'dep', version: '1.0.0', scripts: { install: 'run' } }),
-      } },
-    })
-    const arb = new Arborist({ path, strictAllowScripts: true })
-    arb[Symbol.for('bundledPayloadPaths')].add(resolve(path, 'node_modules/dep'))
-    await t.resolves(arb.rebuild(), 'a recorded bundled payload is not reported as unreviewed')
-  })
   const path = t.testdir({
     'package.json': JSON.stringify({
       name: 'project', dependencies: { carrier: '1' }, bundleDependencies: ['carrier'],
@@ -1250,6 +1240,18 @@ t.test('strict mode does not trust a payload nested in a root bundle dependency'
 
   await t.resolves(arb.rebuild())
   t.strictSame(runs, [], 'strict mode does not enable either bundled script')
+})
+
+t.test('strict rebuild recognizes paths recorded as bundled payloads', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
+    node_modules: { dep: {
+      'package.json': JSON.stringify({ name: 'dep', version: '1.0.0', scripts: { install: 'run' } }),
+    } },
+  })
+  const arb = new Arborist({ path, strictAllowScripts: true })
+  arb[Symbol.for('bundledPayloadPaths')].add(resolve(path, 'node_modules/dep'))
+  await t.resolves(arb.rebuild(), 'a recorded bundled payload is not reported as unreviewed')
 })
 
 t.test('linked strategy distinguishes workspaces from local dependencies in strict mode', async t => {
