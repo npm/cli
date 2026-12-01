@@ -2,7 +2,7 @@ name: Request issue triage
 
 on:
   issues:
-    types: [labeled]
+    types: [opened, labeled]
 
 permissions: {}
 
@@ -10,7 +10,8 @@ jobs:
   dispatch:
     if: >-
       github.repository == 'npm/cli' &&
-      github.event.label.name == 'Triage Requested'
+      (github.event.action == 'opened' ||
+       (github.event.action == 'labeled' && github.event.label.name == 'Triage Requested'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -31,18 +32,20 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SOURCE_REPOSITORY: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          IMMEDIATE: ${{ github.event.action == 'labeled' }}
           REQUEST_ID: ${{ github.repository }}:${{ github.run_id }}:${{ github.run_attempt }}
         run: |
           jq -n \
             --arg repository "$SOURCE_REPOSITORY" \
             --arg issue "$ISSUE_NUMBER" \
             --arg request "$REQUEST_ID" \
+            --argjson immediate "$IMMEDIATE" \
             '{
               ref: "main",
               inputs: {
                 source_repository: $repository,
                 issue_number: $issue,
-                immediate: true,
+                immediate: $immediate,
                 request_id: $request
               }
             }' |
