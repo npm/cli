@@ -713,6 +713,23 @@ t.test('strict mode rejects an unreviewed synthetic node-gyp install', async t =
   t.strictSame(runs, [], 'no install script ran')
 })
 
+t.test('strict rebuild identifies unnamed local packages by location', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'project', dependencies: { dep: 'file:./local' } }),
+    local: { 'package.json': JSON.stringify({ version: '1.0.0', scripts: { install: 'run' } }) },
+    node_modules: {},
+  })
+  fs.symlinkSync(resolve(path, 'local'), resolve(path, 'node_modules/dep'), 'junction')
+  const arb = new Arborist({ path, strictAllowScripts: true })
+  const tree = await arb.loadActual()
+  const link = tree.children.get('dep')
+  link.target.name = null
+  await t.rejects(arb.rebuild({ nodes: [link] }), {
+    code: 'ESTRICTALLOWSCRIPTS',
+    message: /local.*install: run[\s\S]*local: file:\.\/local/,
+  }, 'the location and matching source key identify the package')
+})
+
 t.test('strict native git dependency reports a matching policy key', async t => {
   const runs = []
   const Arborist = t.mock('../../lib/arborist/index.js', {
@@ -1252,6 +1269,43 @@ t.test('strict rebuild recognizes paths recorded as bundled payloads', async t =
   const arb = new Arborist({ path, strictAllowScripts: true })
   arb[Symbol.for('bundledPayloadPaths')].add(resolve(path, 'node_modules/dep'))
   await t.resolves(arb.rebuild(), 'a recorded bundled payload is not reported as unreviewed')
+})
+
+t.test('strict rebuild recognizes descendants, but not siblings, of recorded payloads', async t => {
+  for (const isDescendant of [true, false]) {
+    await t.test(isDescendant ? 'descendant' : 'sibling', async t => {
+      const path = t.testdir({
+        'package.json': JSON.stringify({ name: 'project', dependencies: { carrier: '1' } }),
+        node_modules: { carrier: {
+          'package.json': JSON.stringify({ name: 'carrier', version: '1.0.0', dependencies: { dep: '1' } }),
+          node_modules: { dep: {
+            'package.json': JSON.stringify({ name: 'dep', version: '1.0.0', scripts: { install: 'run' } }),
+          } },
+        } },
+      })
+      const arb = new Arborist({ path, strictAllowScripts: true })
+      const recorded = isDescendant ? 'carrier' : 'carrier-other'
+      arb[Symbol.for('bundledPayloadPaths')].add(resolve(path, 'node_modules', recorded))
+      if (isDescendant) {
+        await t.resolves(arb.rebuild(), 'the descendant belongs to the recorded payload')
+      } else {
+        await t.rejects(arb.rebuild(), { code: 'ESTRICTALLOWSCRIPTS' }, 'a sibling is still checked')
+      }
+    })
+  }
+})
+
+t.test('strict rebuild links bins from packages without scripts', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'project', dependencies: { dep: '1' } }),
+    node_modules: { dep: {
+      'package.json': JSON.stringify({ name: 'dep', version: '1.0.0', bin: { dep: 'cli.js' } }),
+      'cli.js': 'module.exports = true\n',
+    } },
+  })
+  const arb = new Arborist({ path, strictAllowScripts: true })
+  await t.resolves(arb.rebuild())
+  t.ok(fs.existsSync(resolve(path, 'node_modules/.bin/dep')), 'package bin is linked')
 })
 
 t.test('linked strategy distinguishes workspaces from local dependencies in strict mode', async t => {

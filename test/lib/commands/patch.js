@@ -744,6 +744,7 @@ t.test('update --to rebases an exact patch onto a new version', async t => {
     strictRegistryNock: false,
     prefixDir: rootWith({ [name]: '^1.0.0' }),
   })
+
   // v2 differs from v1 only on the last line; the patch edits the first line -> clean 3-way merge
   await setupVersions(npm, registry, name, { '1.0.0': 'a\nb\nc\n', '2.0.0': 'a\nb\nCC\n' })
   await npm.exec('install', [])
@@ -763,6 +764,31 @@ t.test('update --to rebases an exact patch onto a new version', async t => {
   t.notOk(fs.existsSync(path.join(npm.prefix, 'patches', `${name}@1.0.0.patch`)), 'old patch file removed')
   t.match(fs.readFileSync(path.join(npm.prefix, 'patches', `${name}@2.0.0.patch`), 'utf8'), /\+AA/,
     'rebased patch keeps the edit')
+})
+
+t.test('strict patch update rebases an exact patch', async t => {
+  const name = 'upd-strict'
+  const { npm, joinedOutput, outputs, registry } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      'strict-allow-scripts': true,
+      audit: false,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    strictRegistryNock: false,
+    prefixDir: rootWith({ [name]: '^1.0.0' }),
+  })
+  await setupVersions(npm, registry, name, { '1.0.0': 'a\nb\nc\n', '2.0.0': 'a\nb\nCC\n' })
+  await npm.exec('install', [])
+  outputs.length = 0
+  await npm.exec('patch', ['add', name])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  fs.writeFileSync(path.join(editDir, 'index.js'), 'AA\nb\nc\n')
+  await npm.exec('patch', ['commit', editDir])
+  npm.config.set('to', '2.0.0')
+  await npm.exec('patch', ['update', name])
+  t.same(readJson(path.join(npm.prefix, 'package.json')).patchedDependencies,
+    { [`${name}@2.0.0`]: `patches/${name}@2.0.0.patch` }, 'strict update writes the rebased patch')
 })
 
 t.test('update --to warns when the target version is not installed', async t => {

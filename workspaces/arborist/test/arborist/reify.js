@@ -1094,20 +1094,27 @@ t.test('rollbacks', { buffered: false }, t => {
     }), new Error('poop'))
   })
 
-  t.test('strict rejection reports failure to restore unchanged children', t => {
-    const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
-    const arb = newArb({ path, installStrategy: 'nested' })
-    const strictError = Object.assign(new Error('unreviewed scripts'), { code: 'ESTRICTALLOWSCRIPTS' })
-    arb[Symbol.for('build')] = () => {
-      arb[Symbol.for('moveContents')] = () => Promise.reject(new Error('cannot restore child'))
-      return Promise.reject(strictError)
+  t.test('reports failure to restore unchanged children', async t => {
+    for (const strict of [true, false]) {
+      await t.test(strict ? 'strict rejection' : 'other build failure', async t => {
+        const path = fixture(t, 'testing-bundledeps-3')
+        createRegistry(t, true)
+        const arb = newArb({ path, installStrategy: 'nested' })
+        const buildError = Object.assign(new Error('build failed'), {
+          code: strict ? 'ESTRICTALLOWSCRIPTS' : 'EBUILD',
+        })
+        arb[Symbol.for('build')] = () => {
+          arb[Symbol.for('moveContents')] = () => Promise.reject(new Error('cannot restore child'))
+          return Promise.reject(buildError)
+        }
+        const expected = strict ? {
+          code: 'EREIFYROLLBACK',
+          cause: { code: 'ESTRICTALLOWSCRIPTS' },
+          errors: [{ message: 'cannot restore child' }],
+        } : { message: 'cannot restore child' }
+        await t.rejects(arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }), expected)
+      })
     }
-    return t.rejects(arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }), {
-      code: 'EREIFYROLLBACK',
-      cause: { code: 'ESTRICTALLOWSCRIPTS' },
-      errors: [{ message: 'cannot restore child' }],
-    })
   })
 
   t.test('fail removing retired and deleted nodes', t => {
