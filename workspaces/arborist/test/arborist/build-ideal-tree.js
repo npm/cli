@@ -1691,6 +1691,16 @@ t.test('more peer dep conflicts', t => {
       error: false,
       resolvable: true,
     },
+    'peerDep replacement of top level dep with different version resulting detached top level dep': {
+      pkg: {
+        description: 'a@ -> (PeerOptional(b, c, dep, dep))  b -> ( Peer(a) ) c -> ( Peer(a) )',
+        devDependencies: {
+          '@test/a': '^1.1.0',
+          '@test/b': '1.1.0',
+        },
+      },
+      error: false,
+      resolvable: true },
   })
 
   if (process.platform !== 'win32') {
@@ -3993,4 +4003,61 @@ t.test('should take devEngines in account', async t => {
   })
   const tree = await buildIdeal(path)
   t.matchSnapshot(String(tree.meta))
+})
+
+t.test('circular peer back-off does not crash when node is detached mid-resolution (#5222)', async t => {
+  // host (installed) has optional peer plugin@^1.0.0. Adding plugin resolves plugin@2.0.0,
+  // whose peer set replaces it with plugin@1.0.0 to satisfy host, detaching plugin@2 mid-loop.
+  // Previously the invalid edge then crashed #explainPeerConflict on the detached node.
+  nock.disableNetConnect()
+  t.teardown(() => {
+    nock.enableNetConnect()
+    nock.cleanAll()
+  })
+
+  const packument = (name, versions) => ({
+    name,
+    'dist-tags': { latest: Object.keys(versions).pop() },
+    versions: Object.fromEntries(Object.entries(versions).map(([version, manifest]) =>
+      [version, { name, version, ...manifest }])),
+  })
+
+  nock(registry)
+    .persist()
+    .get('/host')
+    .reply(200, packument('host', {
+      '1.0.0': {
+        peerDependencies: { plugin: '^1.0.0' },
+        peerDependenciesMeta: { plugin: { optional: true } },
+      },
+    }))
+    .get('/plugin')
+    .reply(200, packument('plugin', {
+      '1.0.0': { peerDependencies: { host: '*' } },
+      '2.0.0': { peerDependencies: { host: '*' } },
+    }))
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'test-5222',
+      version: '1.0.0',
+      devDependencies: { host: '^1.0.0' },
+    }),
+    node_modules: {
+      host: {
+        'package.json': JSON.stringify({
+          name: 'host',
+          version: '1.0.0',
+          peerDependencies: { plugin: '^1.0.0' },
+          peerDependenciesMeta: { plugin: { optional: true } },
+        }),
+      },
+    },
+  })
+
+  const arb = newArb(path)
+  const tree = await arb.buildIdealTree({ add: ['plugin'], saveType: 'dev' })
+
+  t.equal(tree.children.get('plugin').version, '1.0.0',
+    'backs off to plugin@1.0.0 to satisfy the optional peer instead of crashing')
 })
