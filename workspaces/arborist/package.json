@@ -8,7 +8,7 @@
     "@npmcli/fs": "^6.0.0",
     "@npmcli/installed-package-contents": "^5.0.0",
     "@npmcli/map-workspaces": "^6.0.1",
-    "@npmcli/metavuln-calculator": "^10.0.0",
+    "@npmcli/metavuln-calculator": "^10.0.1",
     "@npmcli/name-from-folder": "^5.0.0",
     "@npmcli/node-gyp": "^6.0.0",
     "@npmcli/package-json": "^8.0.1",
