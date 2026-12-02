@@ -68,7 +68,7 @@
     "diff": "^8.0.2",
     "fastest-levenshtein": "^1.0.16",
     "fs-minipass": "^3.0.3",
-    "glob": "^13.0.6",
+    "glob": "^14.0.7",
     "graceful-fs": "^4.2.11",
     "hosted-git-info": "^10.1.1",
     "ini": "^7.0.0",
