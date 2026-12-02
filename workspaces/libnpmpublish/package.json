@@ -38,7 +38,7 @@
   "bugs": "https://github.com/npm/cli/issues",
   "homepage": "https://npmjs.com/package/libnpmpublish",
   "dependencies": {
-    "@npmcli/package-json": "^8.0.0",
+    "@npmcli/package-json": "^8.0.1",
     "ci-info": "^4.0.0",
     "npm-package-arg": "^14.0.0",
     "npm-registry-fetch": "^20.0.1",
