@@ -288,3 +288,19 @@ t.test('error when link target is missing', async t => {
     message: /Missing target in lock file:.*but does not exist/,
   })
 })
+
+t.test('does not add the folder name to a root package.json without a name', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({}),
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      requires: true,
+      packages: { '': {} },
+    }),
+  })
+  const tree = await loadVirtual(path)
+  t.equal(tree.package.name, undefined, 'root package has no name')
+  t.equal(tree.packageName, null, 'root has no packageName')
+  t.notOk('name' in Shrinkwrap.metaFromNode(tree, path, {}),
+    'lockfile root entry gets no name')
+})

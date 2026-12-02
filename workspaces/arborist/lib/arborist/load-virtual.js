@@ -231,7 +231,7 @@ To fix:
     const p = this.virtualTree ? this.virtualTree.realpath : this.path
     const path = resolve(p, location)
     // shrinkwrap doesn't include package name unless necessary
-    if (!sw.name) {
+    if (!sw.name && location !== '') {
       sw.name = nameFromFolder(path)
     }
 
