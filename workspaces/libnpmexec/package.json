@@ -70,7 +70,7 @@
     "@npmcli/run-script": "^11.0.1",
     "ci-info": "^4.0.0",
     "npm-package-arg": "^14.0.0",
-    "pacote": "^22.0.0",
+    "pacote": "^22.0.2",
     "proc-log": "^7.0.0",
     "read": "^6.0.0",
     "semver": "^7.3.7",
