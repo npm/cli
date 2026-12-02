@@ -72,7 +72,7 @@
     "graceful-fs": "^4.2.11",
     "hosted-git-info": "^10.1.1",
     "ini": "^7.0.0",
-    "init-package-json": "^9.0.0",
+    "init-package-json": "^9.0.1",
     "is-cidr": "^7.0.0",
     "json-parse-even-better-errors": "^6.0.0",
     "libnpmaccess": "^11.0.0",
