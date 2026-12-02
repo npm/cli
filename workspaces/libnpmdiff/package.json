@@ -51,7 +51,7 @@
     "@npmcli/installed-package-contents": "^5.0.0",
     "binary-extensions": "^3.0.0",
     "diff": "^8.0.2",
-    "minimatch": "^10.0.3",
+    "minimatch": "^11.0.10",
     "npm-package-arg": "^14.0.0",
     "pacote": "^22.0.0",
     "tar": "^7.5.1"

@@ -22,7 +22,7 @@
     "hosted-git-info": "^10.1.1",
     "json-stringify-nice": "^1.1.4",
     "lru-cache": "^11.2.1",
-    "minimatch": "^10.0.3",
+    "minimatch": "^11.0.10",
     "nopt": "^10.0.1",
     "npm-install-checks": "^9.0.0",
     "npm-package-arg": "^14.0.0",
