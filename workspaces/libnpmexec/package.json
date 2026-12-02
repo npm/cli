@@ -67,7 +67,7 @@
     "@gar/promise-retry": "^1.0.0",
     "@npmcli/arborist": "^10.0.5",
     "@npmcli/package-json": "^8.0.1",
-    "@npmcli/run-script": "^11.0.0",
+    "@npmcli/run-script": "^11.0.1",
     "ci-info": "^4.0.0",
     "npm-package-arg": "^14.0.0",
     "pacote": "^22.0.0",

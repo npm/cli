@@ -14,7 +14,7 @@
     "@npmcli/package-json": "^8.0.1",
     "@npmcli/query": "^5.0.0",
     "@npmcli/redact": "^5.0.0",
-    "@npmcli/run-script": "^11.0.0",
+    "@npmcli/run-script": "^11.0.1",
     "bin-links": "^7.0.0",
     "cacache": "^21.0.1",
     "common-ancestor-path": "^2.0.0",
