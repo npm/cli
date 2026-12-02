@@ -897,6 +897,12 @@ class Config {
     await writeFile(conf.source, iniData, { encoding: 'utf8', mode })
     if (where === 'user') {
       await chmod(conf.source, mode)
+    } else {
+      // never leave the file world-writable (older npm chmodded it 0666), but don't widen it either
+      const { mode: current } = await stat(conf.source)
+      if (current & 0o002) {
+        await chmod(conf.source, (current & 0o777) & ~0o002)
+      }
     }
   }
 

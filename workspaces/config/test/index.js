@@ -2469,7 +2469,7 @@ t.test('global-ignore-file follows an explicit override', async t => {
   )
 })
 
-t.test('save does not make global or project config world-writable', async t => {
+const mockSaveConfig = (t) => {
   const path = t.testdir({
     project: { 'package.json': '{}' },
   })
@@ -2508,19 +2508,51 @@ t.test('save does not make global or project config world-writable', async t => 
     shorthands,
     flatten,
   })
+  return { path, config, files, writes, chmods }
+}
+
+const saveAll = async (config) => {
   await config.load()
   for (const where of ['user', 'global', 'project']) {
     config.set('foo', 'bar', where)
     await config.save(where)
   }
+}
+
+t.test('save does not make global or project config world-writable', async t => {
+  const { path, config, files, writes, chmods } = mockSaveConfig(t)
+  await saveAll(config)
 
   t.equal(writes[files.user].mode, 0o600, 'user config is created 0600')
   t.equal(chmods[files.user], 0o600, 'user config is forced to 0600')
+  // a reference file created 0666 in the same dir shows what the umask allows
+  const reference = resolve(path, 'reference')
+  fs.writeFileSync(reference, '', { mode: 0o666 })
+  const expected = (fs.statSync(reference).mode & 0o777) & ~0o002
   for (const where of ['global', 'project']) {
     t.equal(writes[files[where]].mode, 0o666, `${where} config is created subject to the umask`)
-    t.notOk(files[where] in chmods, `${where} config is not chmodded past the umask`)
+    t.not(chmods[files[where]], 0o666, `${where} config is not chmodded world-writable`)
     if (process.platform !== 'win32') {
-      t.equal(fs.statSync(files[where]).mode & 0o002, 0, `${where} config is not world writable`)
+      t.equal(fs.statSync(files[where]).mode & 0o777, expected,
+        `${where} config has the umask mode minus world-write`)
     }
   }
+})
+
+t.test('save strips world-write from an existing config without widening it', {
+  skip: process.platform === 'win32' && 'posix modes only',
+}, async t => {
+  const { config, files, chmods } = mockSaveConfig(t)
+  // left behind by an older npm that chmodded 0666
+  fs.writeFileSync(files.global, 'a=b\n')
+  fs.chmodSync(files.global, 0o666)
+  // deliberately restrictive, must not be widened
+  fs.writeFileSync(files.project, 'a=b\n')
+  fs.chmodSync(files.project, 0o600)
+  await saveAll(config)
+
+  t.equal(chmods[files.global], 0o664, 'existing 0666 global config loses only world-write')
+  t.equal(fs.statSync(files.global).mode & 0o777, 0o664, 'global config is no longer world-writable')
+  t.notOk(files.project in chmods, 'restrictive project config is not chmodded')
+  t.equal(fs.statSync(files.project).mode & 0o777, 0o600, 'restrictive project config keeps its mode')
 })
