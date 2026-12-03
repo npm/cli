@@ -733,10 +733,19 @@ for (const installStrategy of ['hoisted', 'linked']) {
     fs.mkdirSync(sentinel)
     fs.writeFileSync(resolve(sentinel, 'keep'), 'keep')
     t.teardown(() => fsp.rm(sentinel, { recursive: true, force: true }))
-    await reify(path, {
+    // the v10 tree constructors normalize the package metadata they ingest,
+    // so build the ideal tree first and restore the raw traversal bin on it;
+    // the cleanup below must exercise the reifier's own derivation
+    const arb = newArb({
+      path,
       ignoreScripts: true,
       installStrategy,
     })
+    await arb.buildIdealTree()
+    arb.idealTree.children.get('@isaacs/testing-missing-tgz').package.bin = {
+      [`../../../${sentinelName}`]: 'bin/abbrev.js',
+    }
+    await arb.reify()
 
     t.throws(() => fs.lstatSync(resolve(path, 'node_modules/@isaacs/testing-missing-tgz')),
       { code: 'ENOENT' }, 'failed optional dependency is not installed')
@@ -778,6 +787,12 @@ t.test('linked ideal tree normalizes traversal bin paths', async t => {
   })
 
   await arb.buildIdealTree()
+  // the v10 tree constructors normalize the package metadata they ingest,
+  // so restore the raw traversal bin after the build; the assertion below
+  // must exercise the isolated reifier's own path derivation
+  arb.idealTree.children.get('@isaacs/this-does-not-exist-at-all').package.bin = {
+    '../../../sentinel': 'bin/abbrev.js',
+  }
   const isolatedTree = await arb.createIsolatedTree()
   const target = isolatedTree.children.get(join('node_modules', '@isaacs/this-does-not-exist-at-all')).target
   const binPath = resolve(path, 'node_modules/.bin/sentinel')

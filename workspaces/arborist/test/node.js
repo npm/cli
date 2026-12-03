@@ -1123,9 +1123,12 @@ t.test('bin paths normalize traversal-bearing names', t => {
   const root = new Node({
     path: '/a/b/c',
     children: [
-      { pkg: { name: 'evil', bin } },
+      { pkg: { name: 'evil', bin: {} } },
     ],
   })
+  // the Node constructor normalizes the package metadata it ingests, so
+  // assign the raw bin after construction to exercise the derivation
+  root.children.get('evil').package.bin = bin
   const { resolve: r } = require('node:path')
 
   t.strictSame(root.children.get('evil').binPaths, [
@@ -1157,6 +1160,13 @@ t.test('bin paths normalize traversal-bearing names', t => {
     'C:\\outside\\drive': 'bin/drive.js',
     invalid: 123,
   }, 'does not mutate package metadata')
+  t.strictSame(root.children.get('evil').package.bin, {
+    '../../../sentinel': 'bin/traversal.js',
+    '/tmp/absolute': 'bin/absolute.js',
+    '..\\..\\windows': 'bin/windows.js',
+    'C:\\outside\\drive': 'bin/drive.js',
+    invalid: 123,
+  }, 'does not replace the node package bin metadata')
   t.end()
 })
 
