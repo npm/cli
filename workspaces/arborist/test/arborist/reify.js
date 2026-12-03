@@ -700,6 +700,112 @@ t.test('optional dependency failures', t => {
   return p
 })
 
+for (const installStrategy of ['hoisted', 'linked']) {
+  t.test(`${installStrategy} optional extraction failure keeps traversal bin paths inside the project`, async t => {
+    const sentinelName = `arborist-bin-path-sentinel-${installStrategy}`
+    const path = t.testdir({
+      'package.json': JSON.stringify({
+        optionalDependencies: {
+          '@isaacs/testing-missing-tgz': '*',
+        },
+      }),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            optionalDependencies: {
+              '@isaacs/testing-missing-tgz': '*',
+            },
+          },
+          'node_modules/@isaacs/testing-missing-tgz': {
+            version: '1.0.0',
+            resolved: `${registry}@isaacs/testing-missing-tgz/-/testing-missing-tgz-1.0.0.tgz`,
+            optional: true,
+            bin: {
+              [`../../../${sentinelName}`]: 'bin/abbrev.js',
+            },
+          },
+        },
+      }),
+    })
+    const sentinel = resolve(path, '..', sentinelName)
+    fs.mkdirSync(sentinel)
+    fs.writeFileSync(resolve(sentinel, 'keep'), 'keep')
+    t.teardown(() => fsp.rm(sentinel, { recursive: true, force: true }))
+    // the v10 tree constructors normalize the package metadata they ingest,
+    // so build the ideal tree first and restore the raw traversal bin on it;
+    // the cleanup below must exercise the reifier's own derivation
+    const arb = newArb({
+      path,
+      ignoreScripts: true,
+      installStrategy,
+    })
+    await arb.buildIdealTree()
+    arb.idealTree.children.get('@isaacs/testing-missing-tgz').package.bin = {
+      [`../../../${sentinelName}`]: 'bin/abbrev.js',
+    }
+    await arb.reify()
+
+    t.throws(() => fs.lstatSync(resolve(path, 'node_modules/@isaacs/testing-missing-tgz')),
+      { code: 'ENOENT' }, 'failed optional dependency is not installed')
+    t.equal(fs.readFileSync(resolve(sentinel, 'keep'), 'utf8'), 'keep',
+      'optional dependency cleanup does not remove the external sentinel')
+  })
+}
+
+t.test('linked ideal tree normalizes traversal bin paths', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      dependencies: {
+        '@isaacs/this-does-not-exist-at-all': '1.0.0',
+      },
+    }),
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          dependencies: {
+            '@isaacs/this-does-not-exist-at-all': '1.0.0',
+          },
+        },
+        'node_modules/@isaacs/this-does-not-exist-at-all': {
+          version: '1.0.0',
+          resolved: `${registry}@isaacs/this-does-not-exist-at-all/-/this-does-not-exist-at-all-1.0.0.tgz`,
+          bin: {
+            '../../../sentinel': 'bin/abbrev.js',
+          },
+        },
+      },
+    }),
+  })
+  const arb = newArb({
+    path,
+    installStrategy: 'linked',
+    packageLockOnly: true,
+  })
+
+  await arb.buildIdealTree()
+  // the v10 tree constructors normalize the package metadata they ingest,
+  // so restore the raw traversal bin after the build; the assertion below
+  // must exercise the isolated reifier's own path derivation
+  arb.idealTree.children.get('@isaacs/this-does-not-exist-at-all').package.bin = {
+    '../../../sentinel': 'bin/abbrev.js',
+  }
+  const isolatedTree = await arb.createIsolatedTree()
+  const target = isolatedTree.children.get(join('node_modules', '@isaacs/this-does-not-exist-at-all')).target
+  const binPath = resolve(path, 'node_modules/.bin/sentinel')
+
+  t.strictSame(target.binPaths, [
+    binPath,
+    ...(process.platform !== 'win32' ? [] : [
+      `${binPath}.cmd`,
+      `${binPath}.ps1`,
+    ]),
+  ])
+})
+
 t.test('failure to fetch prod dep is failure', t =>
   t.rejects(printReified(fixture(t, 'prod-dep-tgz-missing'))))
 
