@@ -1822,6 +1822,14 @@ This is a one-time fix-up, please be patient...
     // otherwise, don't bother.
     const needPrune = metaFromDisk && (mutateTree || flagsSuspect)
     if (this.#prune && needPrune) {
+      // Explicitly requested packages (e.g. an optional peer of the root)
+      // should not be pruned as extraneous along with their dependencies.
+      for (const edge of this.#explicitRequests) {
+        if (edge?.to && edge.to.extraneous) {
+          edge.to.extraneous = false
+          calcDepFlags(edge.to, false)
+        }
+      }
       this.#idealTreePrune()
     }
 
