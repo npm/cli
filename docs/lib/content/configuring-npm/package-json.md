@@ -699,6 +699,10 @@ If your git repository includes pre-built artifacts, you will likely want to
 make sure that none of the above scripts are defined, or your dependency
 will be rebuilt for every installation.
 
+In npm 10 the `prepare` script of a git dependency runs during this flow even
+when npm is run with `--ignore-scripts` or with `ignore-scripts=true` in
+`.npmrc`. npm 11 and later skip it when `ignore-scripts` is set.
+
 #### GitHub URLs
 
 As of version 1.1.65, you can refer to GitHub URLs as just "foo":
