@@ -178,17 +178,17 @@ class AuditReport extends Map {
             } else {
             // calculate a metavuln, if necessary
               const calc = this.calculator.calculate(dep.packageName, advisory)
-              // eslint-disable-next-line promise/always-return
-              p.push(calc.then(meta => {
-                // eslint-disable-next-line promise/always-return
-                if (meta.testVersion(dep.version, spec)) {
-                  advisories.add(meta)
-                }
-              }))
+              p.push(calc.then(meta => meta.testVersion(dep.version, spec) && meta))
             }
           }
         }
-        await Promise.all(p)
+        // add them in the order they were requested, not the order they
+        // settled in, so the report does not depend on fetch timing
+        for (const meta of await Promise.all(p)) {
+          if (meta) {
+            advisories.add(meta)
+          }
+        }
         seen.add(k)
       }
 
