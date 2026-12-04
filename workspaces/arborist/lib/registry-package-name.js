@@ -25,8 +25,11 @@ const getRegistryPackageNames = (node) => {
     }
     let spec
     try {
-      const requested = inDepBundle || edge.overrides?.keySpec &&
-        !depValid(node, edge.spec, edge.accept, edge.from) ? edge.rawSpec : edge.spec
+      let requested = inDepBundle ? edge.rawSpec : edge.spec
+      if ((edge.overrides?.keySpec || edge.accept) &&
+          !depValid(node, requested, null, edge.from)) {
+        requested = depValid(node, edge.rawSpec, null, edge.from) ? edge.rawSpec : edge.accept
+      }
       spec = npa.resolve(edge.name, requested)
     } catch {
       return null
@@ -67,4 +70,9 @@ const carryRegistryPackageNames = (from, to) => {
   carriedNames.set(to, getRegistryPackageNames(from))
 }
 
-module.exports = { carryRegistryPackageNames, getRegistryPackageNames }
+const getRegistryPackageName = node => {
+  const names = getRegistryPackageNames(node)
+  return names?.size === 1 ? names.values().next().value : null
+}
+
+module.exports = { carryRegistryPackageNames, getRegistryPackageName, getRegistryPackageNames }
