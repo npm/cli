@@ -5769,3 +5769,53 @@ t.test('unresolvable optional dep drops its optional peer dependent instead of E
   t.ok(tree.children.get('react').inert, 'failed react is inert')
   t.ok(tree.children.get('react-dom').inert, 'react-dom is inert with its missing peer')
 })
+
+t.test('explicitly adding a peerOptional root dependency with save=false does not prune it (#9024)', async t => {
+  const registry = createRegistry(t, false)
+
+  const pluginPack = registry.packument({
+    name: 'plugin',
+    version: '1.0.0',
+    dependencies: { subdep: '^1.0.0' },
+  })
+  const pluginManifest = registry.manifest({ name: 'plugin', packuments: [pluginPack] })
+  await registry.package({ manifest: pluginManifest })
+
+  const subdepManifest = registry.manifest({ name: 'subdep' })
+  await registry.package({ manifest: subdepManifest })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'repro-9024',
+      version: '1.0.0',
+      dependencies: { host: '^1.0.0' },
+      peerDependencies: { plugin: '^1.0.0' },
+      peerDependenciesMeta: { plugin: { optional: true } },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'repro-9024',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'repro-9024',
+          version: '1.0.0',
+          dependencies: { host: '^1.0.0' },
+          peerDependencies: { plugin: '^1.0.0' },
+          peerDependenciesMeta: { plugin: { optional: true } },
+        },
+        'node_modules/host': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/host/-/host-1.0.0.tgz',
+        },
+      },
+    }),
+  })
+
+  const arb = newArb(path, { save: false })
+  const tree = await arb.buildIdealTree({ add: ['plugin'] })
+
+  t.equal(tree.children.get('plugin')?.version, '1.0.0', 'kept explicitly requested peerOptional dep')
+  t.equal(tree.children.get('subdep')?.version, '1.0.0', 'kept dependency of explicitly requested peerOptional dep')
+})
