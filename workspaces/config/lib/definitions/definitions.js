@@ -1265,7 +1265,11 @@ const definitions = {
     description: `
       When set file: protocol dependencies will be packed and installed as
       regular dependencies instead of creating a symlink. This option has
-      no effect on workspaces.
+      no effect on workspaces, or on a dependency whose spec starts with
+      \`file:./\` or \`file:../\` and resolves to a folder inside the
+      project root. Those are always linked. The \`file:\` dependencies of a
+      package that was packed because of this option are packed too, even
+      when they are inside the project root.
     `,
     flatten,
   }),
