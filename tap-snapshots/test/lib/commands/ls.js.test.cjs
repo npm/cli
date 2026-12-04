@@ -109,6 +109,30 @@ test-npm-ls@1.0.0
       A dep that bars
 `
 
+exports[`test/lib/commands/ls.js TAP ls --long with missing deps > should output tree containing missing dep info 1`] = `
+test-npm-ls@1.0.0
+| {CWD}/prefix
+| 
++-- chai@1.0.0
+|   
++-- dog@1.0.0
+|   
++-- foo@1.0.0
+| | 
+| \`-- dog@1.0.0 deduped
+|     
+\`-- UNMET DEPENDENCY ipsum@^1.0.0
+`
+
+exports[`test/lib/commands/ls.js TAP ls --long with missing optional deps > should output tree containing missing optional dep info 1`] = `
+test-npm-ls@1.0.0
+| {CWD}/prefix
+| 
+\`-- foo@1.0.0
+  | a foo dep
+  \`-- UNMET OPTIONAL DEPENDENCY lorem@^1.0.0
+`
+
 exports[`test/lib/commands/ls.js TAP ls --parseable --depth=0 > should output tree containing only top-level dependencies 1`] = `
 {CWD}/prefix
 {CWD}/prefix/node_modules/chai
