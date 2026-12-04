@@ -230,8 +230,9 @@ To fix:
   #loadNode (location, sw, loadOverrides) {
     const p = this.virtualTree ? this.virtualTree.realpath : this.path
     const path = resolve(p, location)
-    // shrinkwrap doesn't include package name unless necessary
-    if (!sw.name) {
+    // shrinkwrap doesn't include package name unless necessary, and the
+    // root's folder name is not its package name (#10393)
+    if (!sw.name && location) {
       sw.name = nameFromFolder(path)
     }
 
