@@ -1,5 +1,9 @@
 # Changelog
 
+## [10.0.6](https://github.com/npm/cli/compare/arborist-v10.0.5...arborist-v10.0.6) (2026-12-04)
+### Bug Fixes
+* [`084a431`](https://github.com/npm/cli/commit/084a431282948787b8fa3d28c3c5ee3e3a4de914) [#9818](https://github.com/npm/cli/pull/9818) arborist: allow registry bundle inspection in dry runs (#9818) (@yszgj-30, @martinrrm, @Copilot)
+
 ## [10.0.5](https://github.com/npm/cli/compare/arborist-v10.0.4...arborist-v10.0.5) (2026-11-11)
 ### Bug Fixes
 * [`dc95d49`](https://github.com/npm/cli/commit/dc95d49a8c15a67ce2c33ffbd6ce9a6fad44a727) [#10132](https://github.com/npm/cli/pull/10132) arborist: skip normalization for canonical ASCII map keys (#10132) (@jeffwidman, @Copilot)

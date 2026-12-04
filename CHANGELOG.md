@@ -1,5 +1,23 @@
 # Changelog
 
+## [12.2.4](https://github.com/npm/cli/compare/v12.2.3...v12.2.4) (2026-12-04)
+### Bug Fixes
+* [`8322186`](https://github.com/npm/cli/commit/8322186965ad59ccc5758f6a6f8c8d284050aa61) [#10084](https://github.com/npm/cli/pull/10084) start node once per call in the Windows npm/npx shims (#10084) (@azchohfi)
+* [`419bb90`](https://github.com/npm/cli/commit/419bb9058d235ac15d64d300f4443043146fd5f5) [#10104](https://github.com/npm/cli/pull/10104) update-notifier: retry missed notices and notify daily (#10104) (@nkolev92)
+### Chores
+* [`52b10b2`](https://github.com/npm/cli/commit/52b10b26312cfdc9865de40106f10d154af62691) [#10394](https://github.com/npm/cli/pull/10394) update issue workflow (#10394) (@jeffkl, @Copilot)
+* [`787f152`](https://github.com/npm/cli/commit/787f1520fa412e91a5792468f1c7f25b166867a6) [#10315](https://github.com/npm/cli/pull/10315) Add triage workflow (#10315) (@jeffkl)
+
+
+### Dependencies
+
+* [workspace](https://github.com/npm/cli/releases/tag/arborist-v10.0.6): `@npmcli/arborist@10.0.6`
+* [workspace](https://github.com/npm/cli/releases/tag/config-v11.2.2): `@npmcli/config@11.2.2`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmdiff-v9.0.6): `libnpmdiff@9.0.6`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmexec-v11.0.7): `libnpmexec@11.0.7`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmfund-v8.0.6): `libnpmfund@8.0.6`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmpack-v10.0.6): `libnpmpack@10.0.6`
+
 ## [12.2.3](https://github.com/npm/cli/compare/v12.2.2...v12.2.3) (2026-11-11)
 ### Bug Fixes
 * [`8f92e74`](https://github.com/npm/cli/commit/8f92e740ee1547568779284005454ce2f1a5e58b) [#10117](https://github.com/npm/cli/pull/10117) unpublish: refuse to unpublish a version when registry has no versions (#10117) (@meganemura)

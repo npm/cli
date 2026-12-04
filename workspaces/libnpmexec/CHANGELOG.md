@@ -56,6 +56,10 @@
 
 * [workspace](https://github.com/npm/cli/releases/tag/arborist-v10.0.4): `@npmcli/arborist@10.0.4`
 
+### Dependencies
+
+* [workspace](https://github.com/npm/cli/releases/tag/arborist-v10.0.6): `@npmcli/arborist@10.0.6`
+
 ## [11.0.6](https://github.com/npm/cli/compare/libnpmexec-v11.0.5...libnpmexec-v11.0.6) (2026-11-11)
 ### Bug Fixes
 * [`a41b85a`](https://github.com/npm/cli/commit/a41b85aae6f044ef4fe582ce42e2755bbeed252f) [#10068](https://github.com/npm/cli/pull/10068) skip disconnected orphans in install script checks (#10068) (@JamieMagee)
