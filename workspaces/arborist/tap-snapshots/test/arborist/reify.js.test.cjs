@@ -205,7 +205,6 @@ ArboristNode {
 
 exports[`test/arborist/reify.js TAP add a new pkg to a prefix that needs to be mkdirpd not dry run > should place expected lockfile file into place 1`] = `
 {
-  "name": "root",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -237,7 +236,6 @@ exports[`test/arborist/reify.js TAP add a new pkg to a prefix that needs to be m
 exports[`test/arborist/reify.js TAP add deps to workspaces add a to root > lockfile added workspace as dep 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-add-a-to-root",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -469,7 +467,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces add mkdirp 0.5.0 to b > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-add-mkdirp-0.5.0-to-b",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -768,7 +765,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces add mkdirp 0.5.0 to b, empty start > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-add-mkdirp-0.5.0-to-b-empty-start",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -979,7 +975,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces no args > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-no-args",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -1198,7 +1193,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces remove mkdirp from a > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-remove-mkdirp-from-a",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -1355,7 +1349,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces remove mkdirp from a, empty start > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-remove-mkdirp-from-a-empty-start",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -1472,7 +1465,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces upgrade mkdirp in a, dedupe on root > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-upgrade-mkdirp-in-a-dedupe-on-root",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -1649,7 +1641,6 @@ ArboristNode {
 exports[`test/arborist/reify.js TAP add deps to workspaces upgrade mkdirp in a, dedupe on root, empty start > lockfile 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-add-deps-to-workspaces-upgrade-mkdirp-in-a-dedupe-on-root-empty-start",
   "packages": Object {
     "": Object {
       "dependencies": Object {
@@ -3021,7 +3012,6 @@ ArboristNode {
 
 exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden lockfile - c 1`] = `
 {
-  "name": "tap-testdir-reify-filtered-reification-in-workspaces",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -3048,7 +3038,6 @@ exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden 
 
 exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden lockfile - c, old x, removed a 1`] = `
 {
-  "name": "tap-testdir-reify-filtered-reification-in-workspaces",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -3082,7 +3071,6 @@ exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden 
 
 exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden lockfile - c, x 1`] = `
 {
-  "name": "tap-testdir-reify-filtered-reification-in-workspaces",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -3116,7 +3104,6 @@ exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden 
 
 exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden lockfile - c, x, a 1`] = `
 {
-  "name": "tap-testdir-reify-filtered-reification-in-workspaces",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -3176,7 +3163,6 @@ exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden 
 
 exports[`test/arborist/reify.js TAP filtered reification in workspaces > hidden lockfile - foo/x linked, c, old x, removed a 1`] = `
 {
-  "name": "tap-testdir-reify-filtered-reification-in-workspaces",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -4065,7 +4051,6 @@ exports[`test/arborist/reify.js TAP just the lockfile cli-750-fresh > must match
 
 exports[`test/arborist/reify.js TAP just the lockfile yarn-lock-mkdirp > must match snapshot 1`] = `
 {
-  "name": "tap-testdir-reify-just-the-lockfile-yarn-lock-mkdirp",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -17208,7 +17193,6 @@ exports[`test/arborist/reify.js TAP packageLockOnly can add deps > must match sn
 
 exports[`test/arborist/reify.js TAP packageLockOnly can add deps > must match snapshot 2`] = `
 {
-  "name": "tap-testdir-reify-packageLockOnly-can-add-deps",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -31974,7 +31958,6 @@ exports[`test/arborist/reify.js TAP save package.json on update should not save 
 
 exports[`test/arborist/reify.js TAP save package.json on update should not save many deps in multiple package.json when using save=false > should update lockfile with many deps updated package.json save=false 1`] = `
 {
-  "name": "tap-testdir-reify-save-package.json-on-update-should-not-save-many-deps-in-multiple-package.json-when-using-save-false",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -32034,7 +32017,6 @@ exports[`test/arborist/reify.js TAP save package.json on update should not save 
 
 exports[`test/arborist/reify.js TAP save package.json on update should save many deps in multiple package.json when using save=true > should update lockfile with many deps updated package.json save=true 1`] = `
 {
-  "name": "tap-testdir-reify-save-package.json-on-update-should-save-many-deps-in-multiple-package.json-when-using-save-true",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -32094,7 +32076,7 @@ exports[`test/arborist/reify.js TAP save package.json on update should save many
 
 exports[`test/arborist/reify.js TAP save package.json on update should update named dep across multiple package.json using save=true > should update lockfile with many deps updated package.json save=true 1`] = `
 {
-  "name": "tap-testdir-reify-save-package.json-on-update-should-update-named-dep-across-multiple-package.json-using-save-true",
+  "name": "workspaces-need-update",
   "lockfileVersion": 2,
   "requires": true,
   "packages": {
@@ -32185,7 +32167,7 @@ exports[`test/arborist/reify.js TAP save package.json on update should update na
 
 exports[`test/arborist/reify.js TAP save package.json on update should update single named dep across multiple package.json using save=true > should update lockfile with single dep updated package.json save=true 1`] = `
 {
-  "name": "tap-testdir-reify-save-package.json-on-update-should-update-single-named-dep-across-multiple-package.json-using-save-true",
+  "name": "workspaces-need-update",
   "lockfileVersion": 2,
   "requires": true,
   "packages": {
@@ -32276,7 +32258,6 @@ exports[`test/arborist/reify.js TAP save package.json on update should update si
 
 exports[`test/arborist/reify.js TAP save proper lockfile with bins when upgrading lockfile complete=false > should upgrade, with bins in place 1`] = `
 {
-  "name": "tap-testdir-reify-save-proper-lockfile-with-bins-when-upgrading-lockfile-complete-false",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -32303,7 +32284,6 @@ exports[`test/arborist/reify.js TAP save proper lockfile with bins when upgradin
 
 exports[`test/arborist/reify.js TAP save proper lockfile with bins when upgrading lockfile complete=true > should upgrade, with bins in place 1`] = `
 {
-  "name": "tap-testdir-reify-save-proper-lockfile-with-bins-when-upgrading-lockfile-complete-true",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
@@ -32339,7 +32319,6 @@ exports[`test/arborist/reify.js TAP saveBundle > must match snapshot 1`] = `
 exports[`test/arborist/reify.js TAP saving the ideal tree save some stuff > lock after save 1`] = `
 Object {
   "lockfileVersion": 3,
-  "name": "tap-testdir-reify-saving-the-ideal-tree-save-some-stuff",
   "packages": Object {
     "": Object {
       "bundleDependencies": Array [
@@ -45727,7 +45706,7 @@ mkdirp@^1.0.2:
 
 exports[`test/arborist/reify.js TAP warn and correct if damaged data in lockfile first pass logs > "fixed" lockfile 1`] = `
 {
-  "name": "tap-testdir-reify-warn-and-correct-if-damaged-data-in-lockfile",
+  "name": "garbage-in-reify-tree",
   "lockfileVersion": 2,
   "requires": true,
   "packages": {
@@ -45743,7 +45722,7 @@ exports[`test/arborist/reify.js TAP warn and correct if damaged data in lockfile
 
 exports[`test/arborist/reify.js TAP warn and correct if damaged data in lockfile second pass just does the right thing > actually fixed lockfile 1`] = `
 {
-  "name": "tap-testdir-reify-warn-and-correct-if-damaged-data-in-lockfile",
+  "name": "garbage-in-reify-tree",
   "lockfileVersion": 2,
   "requires": true,
   "packages": {
