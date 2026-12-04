@@ -1,6 +1,7 @@
-const { resolve, sep } = require('node:path')
+const { resolve, relative, sep } = require('node:path')
 const npa = require('npm-package-arg')
 const semver = require('semver')
+const { redact } = require('@npmcli/redact')
 const versionFromTgz = require('./version-from-tgz.js')
 
 // Identity matcher for the allowScripts policy.
@@ -430,6 +431,54 @@ const trustedDisplay = (node) => {
   }
 }
 
+const isSafePolicySourceKey = (key, root) => {
+  if (typeof key !== 'string' || key.includes('?') || redact(key) !== key ||
+      /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#]*@/i.test(key) ||
+      /^[^:/\\@]+@[^/\\:]+:/.test(key)) {
+    return false
+  }
+
+  let parsed
+  try {
+    parsed = npa(key, root)
+  } catch {
+    return false
+  }
+  if (parsed.type === 'remote' ||
+      (parsed.type === 'git' && /^(?:git\+)?(?:https?|ssh|git):/i.test(key))) {
+    let url
+    try {
+      url = new URL(key.replace(/^git\+/i, ''))
+    } catch {
+      return false
+    }
+    if (url.username || url.password || url.search || (parsed.type === 'remote' && url.hash)) {
+      return false
+    }
+  }
+  const committish = parsed.gitCommittish || parsed.hosted?.committish
+  return parsed.type !== 'git' || !committish || /^[a-f\d]{7,40}$/i.test(committish)
+}
+
+const getPolicySourceKey = (node) => {
+  const trusted = getTrustedRegistryIdentity(node)
+  if (trusted && matches(node, trusted.name)) {
+    return null
+  }
+  const root = node.root?.path
+  const target = node.realpath
+  const local = typeof root === 'string' && typeof target === 'string'
+    ? relative(root, target).split(sep).join('/')
+    : null
+  const localKey = local && `file:${local.startsWith('.') ? local : `./${local}`}`
+  const sources = resolvedSourceSpecs(node)
+  const withoutGitAuth = sources.map(source =>
+    source.replace(/^(git\+(?:ssh|https?|git):\/\/)[^/?#]*@/i, '$1'))
+  return [localKey, ...withoutGitAuth, ...sources].find(key =>
+    isSafePolicySourceKey(key, root) && matches(node, key)
+  ) || null
+}
+
 module.exports = isScriptAllowed
 module.exports.isScriptAllowed = isScriptAllowed
 module.exports.matches = matches
@@ -438,3 +487,4 @@ module.exports.getTrustedRegistryIdentity = getTrustedRegistryIdentity
 module.exports.resolvedSourceSpecs = resolvedSourceSpecs
 module.exports.matchFileOrDir = matchFileOrDir
 module.exports.trustedDisplay = trustedDisplay
+module.exports.getPolicySourceKey = getPolicySourceKey

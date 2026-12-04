@@ -1094,6 +1094,34 @@ t.test('rollbacks', { buffered: false }, t => {
     }), new Error('poop'))
   })
 
+  t.test('reports failure to restore unchanged children', async t => {
+    for (const strict of [true, false]) {
+      await t.test(strict ? 'strict rejection' : 'other build failure', async t => {
+        const path = fixture(t, 'testing-bundledeps-3')
+        createRegistry(t, true)
+        const arb = newArb({ path, installStrategy: 'nested' })
+        const buildError = Object.assign(new Error('build failed'), {
+          code: strict ? 'ESTRICTALLOWSCRIPTS' : 'EBUILD',
+        })
+        arb[Symbol.for('build')] = () => {
+          arb[Symbol.for('moveContents')] = () => Promise.reject(new Error('cannot restore child'))
+          return Promise.reject(buildError)
+        }
+        if (strict) {
+          const error = await arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }).catch(er => er)
+          t.match(error, { code: 'EREIFYROLLBACK', cause: { code: 'ESTRICTALLOWSCRIPTS' } })
+          t.ok(error.errors.length > 1, 'every child that could not be moved back is reported')
+          for (const failure of error.errors) {
+            t.match(failure, { message: /^Failed to restore /, cause: { message: 'cannot restore child' } })
+          }
+        } else {
+          await t.rejects(arb.reify({ update: ['@isaacs/testing-bundledeps-parent'] }),
+            { message: 'cannot restore child' })
+        }
+      })
+    }
+  })
+
   t.test('fail removing retired and deleted nodes', t => {
     const path = fixture(t, 'testing-bundledeps-3')
     createRegistry(t, true)
