@@ -263,6 +263,27 @@ t.test('single node - with license object', t => {
   t.end()
 })
 
+t.test('single node - external reference URLs', t => {
+  const repository = { type: 'git', url: 'git@github.com:isaacs/node-glob.git' }
+  const pkg = { ...rootPkg, repository, homepage: 'https://example.com/bad url' }
+  const node = { ...root, package: pkg }
+  const warnings = []
+  const onLog = (...args) => warnings.push(args)
+  process.on('log', onLog)
+  t.teardown(() => process.off('log', onLog))
+  const res = cyclonedxOutput({ npm, nodes: [node] })
+  t.matchSnapshot(JSON.stringify(res))
+  const url = 'git@git.example.com:org/repo.git'
+  const item = { ...root, package: { repository: { type: 'git', url } } }
+  const bom = cyclonedxOutput({ npm, nodes: [item] })
+  t.same(bom.metadata.component.externalReferences, [])
+  t.same(warnings, [
+    ['warn', 'sbom', 'Skipping invalid website URL for root'],
+    ['warn', 'sbom', 'Skipping invalid vcs URL for root'],
+  ])
+  t.end()
+})
+
 t.test('single node - from git url', t => {
   const node = { ...root, type: 'git', resolved: 'https://github.com/foo/bar#1234' }
   const res = cyclonedxOutput({ npm, nodes: [node] })
