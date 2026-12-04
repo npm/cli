@@ -636,3 +636,203 @@ t.test('determinism: multiple metavulns with identical range but different depen
   t.ok(BEffects.includes('A'), 'B effects includes A')
   t.ok(CEffects.includes('A'), 'C effects includes A')
 })
+
+// Delay the metavuln calculations for `later` until the one for `sooner`
+// has settled, to control the order in which async calculations settle.
+const settleInOrder = (report, sooner, later) => {
+  const calculate = report.calculator.calculate.bind(report.calculator)
+  let settled
+  const soonerSettled = new Promise(resolve => {
+    settled = resolve
+  })
+  report.calculator.calculate = async (name, source) => {
+    if (name === sooner) {
+      try {
+        return await calculate(name, source)
+      } finally {
+        settled()
+      }
+    }
+    const advisory = await calculate(name, source)
+    if (name === later) {
+      await soonerSettled
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    return advisory
+  }
+}
+
+t.test('the report does not depend on which metavuln calculation settles first', async t => {
+  // vuln@1.0.0 is depended on by a@1.0.0 and b@1.0.0, and both are depended
+  // on by mid. The metavulns of a and b reach mid in the order a and b were
+  // requested, whichever settles first, and only the first one is passed on.
+  const advisory = {
+    vuln: [{ id: 1, url: 'https://vuln', title: 'vuln', severity: 'high', vulnerable_versions: '<2.0.0' }],
+  }
+  const a = { pkg: { name: 'a', version: '1.0.0', dependencies: { vuln: '^1.0.0' } } }
+  const b = { pkg: { name: 'b', version: '1.0.0', dependencies: { vuln: '^1.0.0' } } }
+  const leaves = {
+    vuln: ['1.0.0', '2.0.0'],
+    a: [a.pkg],
+    b: [b.pkg],
+  }
+  const cases = {
+    // the #10313 shape: only the metavuln through a leaves top@1.0.0 with no
+    // safe mid in `^1.0.0`
+    'shared dependent': {
+      packuments: {
+        ...leaves,
+        mid: [
+          { version: '1.0.0', dependencies: { a: '^1.0.0' } },
+          { version: '1.1.0', dependencies: { a: '^1.0.0', b: '^1.0.0' } },
+        ],
+        top: [{ version: '1.0.0', dependencies: { mid: '^1.0.0' } }],
+      },
+      rootDeps: { top: '1.0.0' },
+      children: [
+        { pkg: { name: 'top', version: '1.0.0', dependencies: { mid: '^1.0.0' } } },
+        { pkg: { name: 'mid', version: '1.1.0', dependencies: { a: '^1.0.0', b: '^1.0.0' } } },
+        b,
+        a,
+        { pkg: { name: 'vuln', version: '1.0.0' } },
+      ],
+      check: (t, report, desc) => {
+        for (const name of ['vuln', 'a', 'b', 'mid']) {
+          t.ok(report.has(name), `${name} is reported: ${desc}`)
+        }
+        // top is left unasserted: whether it is reported depends on which
+        // metavuln reaches mid first, the known limitation of the guard
+      },
+    },
+    // through a, top@1.1.0 is vulnerable too, so the fix is top@2.0.0.
+    // through b, top@1.1.0 would be a fix in range, but newer than `before`.
+    // a is requested first.
+    'fixAvailable of a top node': {
+      packuments: {
+        ...leaves,
+        mid: [
+          { version: '1.0.0', dependencies: { a: '^1.0.0', b: '^1.0.0' } },
+          { version: '1.1.0', dependencies: { a: '^1.0.0' } },
+          { version: '2.0.0' },
+        ],
+        top: [
+          { version: '1.0.0', dependencies: { mid: '1.0.0' } },
+          { version: '1.1.0', dependencies: { mid: '^1.1.0' } },
+          { version: '2.0.0', dependencies: { mid: '^2.0.0' } },
+        ],
+      },
+      rootDeps: { top: '^1.0.0' },
+      children: [
+        { pkg: { name: 'top', version: '1.0.0', dependencies: { mid: '1.0.0' } } },
+        { pkg: { name: 'mid', version: '1.0.0', dependencies: { a: '^1.0.0', b: '^1.0.0' } } },
+        a,
+        b,
+        { pkg: { name: 'vuln', version: '1.0.0' } },
+      ],
+      before: new Date('2000-01-01'),
+      check: (t, report, desc) => {
+        const top = report.get('top')
+        t.ok(top, `top is reported: ${desc}`)
+        t.strictSame(top.fixAvailable, { name: 'top', version: '2.0.0', isSemVerMajor: true },
+          `fix is top@2.0.0: ${desc}`)
+        t.equal(top.fixBlockedByReleaseAge, false, `no in-range fix to block: ${desc}`)
+      },
+    },
+  }
+  const orders = [['a', 'b'], ['b', 'a']]
+  for (const [desc, { packuments, rootDeps, children, before, check }] of Object.entries(cases)) {
+    t.test(desc, async t => {
+      const registry = createRegistry(t)
+      for (const [name, versions] of Object.entries(packuments)) {
+        await registry.package({
+          manifest: registry.manifest({ name, packuments: versions }),
+          times: orders.length,
+        })
+      }
+      registry.audit({ times: orders.length, results: advisory })
+
+      const tree = new Node({
+        path: t.testdir(),
+        pkg: { name: 'root', dependencies: rootDeps },
+        children,
+      })
+      const reports = []
+      for (const [sooner, later] of orders) {
+        const report = new AuditReport(tree, {
+          registry: 'https://registry.npmjs.org',
+          cache: t.testdir(),
+          before,
+        })
+        settleInOrder(report, sooner, later)
+        await report.run()
+        check(t, report, `${sooner} settles first`)
+        reports.push(JSON.stringify(report.toJSON()))
+      }
+      t.equal(reports[0], reports[1], 'same report for both settle orders')
+    })
+  }
+})
+
+t.test('metavulns through a chain of dependency diamonds stay linear', async t => {
+  // root -> n0 -> { l1, r1 } -> n1 -> { l2, r2 } -> n2 ... -> n8
+  // Every package has versions 1.0.0 to 1.8.0 and a safe 2.0.0, and n8 has
+  // an advisory on every 1.x. Version 1.x of each package depends on 1.x.0
+  // of the one below, except that ri@1.i.0 depends on the safe 2.0.0. So the
+  // metavuln through ri leaves 1.i.0 out of its range and the one through li
+  // does not: passing every metavuln on through marked nodes would give
+  // 2^8 distinct ranges for n0. Only the first one to reach a node is passed
+  // on, so the calculations grow linearly with the number of diamonds.
+  const diamonds = 8
+  const versions = [...Array(diamonds + 1).keys()].map(x => `1.${x}.0`)
+  const n = i => `n${i}`
+  const packument = (dep, skip) => [
+    ...versions.map(v => ({
+      version: v,
+      dependencies: Object.fromEntries(dep.map(d => [d, v === skip ? '2.0.0' : v])),
+    })),
+    { version: '2.0.0' },
+  ]
+  const packuments = { [n(diamonds)]: packument([]) }
+  const children = [{ pkg: { name: n(diamonds), version: '1.0.0' } }]
+  for (let i = diamonds; i > 0; i--) {
+    const [l, r, below, above] = [`l${i}`, `r${i}`, n(i), n(i - 1)]
+    packuments[l] = packument([below])
+    packuments[r] = packument([below], `1.${i}.0`)
+    packuments[above] = packument([l, r])
+    children.push(
+      { pkg: { name: l, version: '1.0.0', dependencies: { [below]: '1.0.0' } } },
+      { pkg: { name: r, version: '1.0.0', dependencies: { [below]: '1.0.0' } } },
+      { pkg: { name: above, version: '1.0.0', dependencies: { [l]: '1.0.0', [r]: '1.0.0' } } }
+    )
+  }
+  const registry = createRegistry(t)
+  for (const [name, list] of Object.entries(packuments)) {
+    await registry.package({ manifest: registry.manifest({ name, packuments: list }) })
+  }
+  registry.audit({
+    results: {
+      [n(diamonds)]: [{ id: 1, url: 'https://n', title: 'n', severity: 'high', vulnerable_versions: '<2.0.0' }],
+    },
+  })
+
+  const tree = new Node({
+    path: t.testdir(),
+    pkg: { name: 'root', dependencies: { [n(0)]: '1.0.0' } },
+    children,
+  })
+  const report = new AuditReport(tree, {
+    registry: 'https://registry.npmjs.org',
+    cache: t.testdir(),
+  })
+  const calculate = report.calculator.calculate.bind(report.calculator)
+  let calls = 0
+  report.calculator.calculate = (name, source) => {
+    calls++
+    return calculate(name, source)
+  }
+  await report.run()
+
+  t.ok(report.has(n(0)), 'the top of the chain is reported')
+  // about one per edge between two packages (4 per diamond)
+  t.ok(calls <= 8 * diamonds, `${calls} calculations`)
+})
