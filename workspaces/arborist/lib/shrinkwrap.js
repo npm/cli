@@ -1043,7 +1043,12 @@ class Shrinkwrap {
   #buildLegacyLockfile (node, lock, path = []) {
     if (node === this.tree) {
       // the root node
-      lock.name = node.packageName || node.name
+      // only write the name if the root package actually declares one,
+      // otherwise the directory name leaks into the lockfile and
+      // renaming the directory churns it (see npm/cli#8008)
+      if (node.packageName) {
+        lock.name = node.packageName
+      }
       if (node.version) {
         lock.version = node.version
       }
