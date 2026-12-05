@@ -73,7 +73,7 @@ verify`.
 
 Default: `~/.npm` on Posix, or `%AppData%/npm-cache` on Windows.
 
-The root cache folder.
+The root cache folder for npm's cached package data and metadata.
 
 ### See Also
 
