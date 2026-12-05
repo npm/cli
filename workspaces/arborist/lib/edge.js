@@ -5,6 +5,7 @@ const util = require('node:util')
 const npa = require('npm-package-arg')
 const depValid = require('./dep-valid.js')
 const OverrideSet = require('./override-set.js')
+const realRoot = require('./real-root.js')
 
 class ArboristEdge {
   constructor (edge) {
@@ -226,14 +227,7 @@ class Edge {
     if (this.overrides?.value && this.overrides.value !== '*' && this.overrides.name === this.#name) {
       if (this.overrides.value.startsWith('$')) {
         const ref = this.overrides.value.slice(1)
-        // A virtual root stands in for a node of the real tree, and so does a
-        // node placed under one, as #loadPeerSet places a peer set: follow its
-        // sourceReference to the real root, whose dependencies a reference names.
-        let root = this.#from?.sourceReference?.root ?? this.#from?.root
-        while (root?.sourceReference) {
-          root = root.sourceReference.root
-        }
-        let pkg = root?.package
+        let pkg = realRoot(this.#from)?.package
 
         let specValue = this.#calculateReferentialOverrideSpec(ref, pkg)
 
