@@ -23,6 +23,7 @@ const calcDepFlags = require('../calc-dep-flags.js')
 const debug = require('../debug.js')
 const onExit = require('../signal-handling.js')
 const optionalSet = require('../optional-set.js')
+const ownedGlobalBinPaths = require('./owned-global-bin-paths.js')
 const relpath = require('../relpath.js')
 const { applyPatchToDir, patchIntegrity } = require('../patch.js')
 const { readFile } = require('node:fs/promises')
@@ -533,22 +534,6 @@ module.exports = cls => class Reifier extends cls {
     }
   }
 
-  async #ownedGlobalBinPaths (node) {
-    const prefix = node.path + sep
-    const paths = await Promise.all(node.binPaths.map(async path => {
-      try {
-        const target = await readlink(path)
-        return resolve(dirname(path), target).startsWith(prefix) ? path : null
-      } catch (er) {
-        if (er.code === 'ENOENT' || er.code === 'EINVAL') {
-          return null
-        }
-        throw er
-      }
-    }))
-    return paths.filter(Boolean)
-  }
-
   // move aside the shallowest nodes in the tree that have to be
   // changed or removed, so that we can rollback if necessary.
   async [_retireShallowNodes] () {
@@ -558,9 +543,8 @@ module.exports = cls => class Reifier extends cls {
       if (diff.action === 'CHANGE' || diff.action === 'REMOVE') {
         // we'll have to clean these up at the end, so add them to the list
         const node = diff.actual
-        // A POSIX global bin name can be reused by another package.
-        const binPaths = diff.action === 'REMOVE' && node.globalTop && process.platform !== 'win32'
-          ? await this.#ownedGlobalBinPaths(node)
+        const binPaths = diff.action === 'REMOVE' && node.globalTop
+          ? await ownedGlobalBinPaths(node)
           : node.binPaths
         this[_addNodeToTrashList](node, true, binPaths)
       }
