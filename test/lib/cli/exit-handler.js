@@ -621,6 +621,23 @@ t.test('files from error message', async (t) => {
   t.match(errorFile, 'Log files:')
 })
 
+t.test('creates owner-only diagnostic files', { skip: os.platform() === 'win32' }, async t => {
+  const previousMask = process.umask(0o022)
+  t.teardown(() => process.umask(previousMask))
+
+  const { exitHandler, npm } = await mockExitHandler(t, {
+    config: { timing: true },
+    error: err('Error message'),
+    files: [['error-file.txt', '# error file content']],
+  })
+  await exitHandler()
+
+  t.ok(npm.logFiles.length, 'a debug log was created')
+  for (const file of [...npm.logFiles, `${npm.logPath}timing.json`, `${npm.logPath}error-file.txt`]) {
+    t.equal(fs.statSync(file).mode & 0o777, 0o600, file)
+  }
+})
+
 t.test('files from error message with error', async (t) => {
   const { exitHandler, logs } = await mockExitHandler(t, {
     error: err('Error message'),
