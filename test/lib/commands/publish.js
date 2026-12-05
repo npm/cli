@@ -136,6 +136,36 @@ t.test('json', async t => {
   t.matchSnapshot(joinedOutput(), 'new package json')
 })
 
+t.test('does not report normalized bin entries as removed', async t => {
+  const { npm, logs, registry } = await loadNpmWithRegistry(t, {
+    config: {
+      loglevel: 'warn',
+      ...auth,
+    },
+    prefixDir: {
+      'package.json': JSON.stringify({
+        ...pkgJson,
+        bin: { jet: './jet.js' },
+      }, null, 2),
+      'jet.js': 'console.log("jet")',
+    },
+    authorization: token,
+  })
+
+  registry.publish(pkg, {
+    packageJson: {
+      ...pkgJson,
+      bin: { jet: 'jet.js' },
+    },
+  })
+  await npm.exec('publish', [])
+
+  t.ok(logs.warn.some(warning => warning.includes('script name jet.js was invalid and normalized')),
+    'reports that the bin target was normalized')
+  t.notOk(logs.warn.some(warning => warning.includes('was invalid and removed')),
+    'does not claim the bin entry was removed')
+})
+
 t.test('dry-run', async t => {
   const { joinedOutput, npm, logs, registry } = await loadNpmWithRegistry(t, {
     config: {
