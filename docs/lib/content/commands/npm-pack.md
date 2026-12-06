@@ -20,6 +20,10 @@ If the same package is specified multiple times, then the file will be overwritt
 
 If no arguments are supplied, then npm packs the current package folder.
 
+When packing a local directory, `--dry-run` reports what would be packed without writing a tarball.
+It still runs the `prepack`, `prepare`, and `postpack` lifecycle scripts, which can change files in the package directory.
+To skip these scripts, pass `--ignore-scripts` as well.
+
 ### See Also
 
 * [package spec](/using-npm/package-spec)
