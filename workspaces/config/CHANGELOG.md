@@ -1,5 +1,9 @@
 # Changelog
 
+## [10.14.2](https://github.com/npm/cli/compare/config-v10.14.1...config-v10.14.2) (2026-12-07)
+### Bug Fixes
+* [`565732d`](https://github.com/npm/cli/commit/565732d63aaa1e10e25d1f58191afe3ce3aa2dd1) [#10420](https://github.com/npm/cli/pull/10420) start node once per call in the Windows npm/npx shims (#10420) (@jeffkl, @azchohfi, @Copilot)
+
 ## [10.14.1](https://github.com/npm/cli/compare/config-v10.14.0...config-v10.14.1) (2026-11-17)
 ### Bug Fixes
 * [`aa678d1`](https://github.com/npm/cli/commit/aa678d1d231b0b89cd656ce962e9b31b33bef577) [#10245](https://github.com/npm/cli/pull/10245) skip disconnected orphans in install script checks (#10245) (@github-actions[bot], @JamieMagee, @nkolev92, @Copilot)

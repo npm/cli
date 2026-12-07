@@ -1,5 +1,5 @@
 {
-  ".": "11.21.3",
+  ".": "11.21.4",
   "workspaces/arborist": "9.9.4",
   "workspaces/libnpmaccess": "10.0.3",
   "workspaces/libnpmdiff": "8.1.15",
@@ -11,5 +11,5 @@
   "workspaces/libnpmsearch": "9.0.1",
   "workspaces/libnpmteam": "8.0.2",
   "workspaces/libnpmversion": "8.0.4",
-  "workspaces/config": "10.14.1"
+  "workspaces/config": "10.14.2"
 }
