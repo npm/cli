@@ -16,6 +16,8 @@ const {
   loadNpmWithRegistry: loadMockNpm,
   workspaceMock,
 } = require('../../fixtures/mock-npm')
+const orphanFixture = require('../../fixtures/allow-scripts-orphan.js')
+const tmock = require('../../fixtures/tmock')
 
 // tspawk calls preventUnmatched which assures that no scripts run if we don't mock any
 const spawk = tspawk(t)
@@ -594,6 +596,351 @@ t.test('completion', async t => {
     const { install } = await mockComp(t)
     const res = await install.completion({ partialWord: '/' })
     t.strictSame(res, [])
+  })
+})
+
+t.test('strict install rejects a node-gyp script discovered after extraction', async t => {
+  const cases = [
+    { name: 'local' },
+    { name: 'linked strategy', config: { 'install-strategy': 'linked' } },
+    { name: 'global', config: { global: true } },
+    { name: 'optional dependency', optional: true },
+  ]
+
+  for (const { name, config = {}, optional = false } of cases) {
+    await t.test(name, async t => {
+      const lifecycleRuns = []
+      const { npm, registry } = await loadMockNpm(t, {
+        config: ({ home, globalPrefix }) => ({
+          audit: false,
+          fund: false,
+          'strict-allow-scripts': true,
+          ...config,
+          userconfig: path.join(home, '.npmrc'),
+          globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+        }),
+        globals: ({ globalPrefix }) => ({ 'process.env.NPM_CONFIG_PREFIX': globalPrefix }),
+        mocks: {
+          '@npmcli/run-script': async opts => {
+            lifecycleRuns.push(opts.event)
+            return { code: 0, signal: null }
+          },
+        },
+        prefixDir: {
+          'package.json': JSON.stringify({
+            name: 'project',
+            version: '1.0.0',
+            ...(optional ? { optionalDependencies: { 'native-addon': '1.0.0' } } : {}),
+          }),
+          native: {
+            'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0' }),
+            'binding.gyp': '{}',
+          },
+          node_modules: { 'keep.txt': 'keep' },
+        },
+      })
+      const manifest = registry.manifest({ name: 'native-addon' })
+      await registry.package({ manifest })
+      await registry.tarball({
+        manifest: manifest.versions['1.0.0'],
+        tarball: path.join(npm.localPrefix, 'native'),
+      })
+      const target = config.global
+        ? path.join(npm.globalDir, 'native-addon')
+        : path.join(npm.prefix, 'node_modules/native-addon')
+      t.notOk(fs.existsSync(path.join(target, 'binding.gyp')), 'not extracted before preflight')
+
+      await t.rejects(npm.exec('install', optional ? [] : ['native-addon']), {
+        code: 'ESTRICTALLOWSCRIPTS',
+        message: /native-addon@1\.0\.0 \(install: node-gyp rebuild\)/,
+      })
+      t.strictSame(lifecycleRuns, optional ? ['preinstall'] : [], 'only the root preinstall may be dispatched')
+      t.throws(() => fs.lstatSync(target), { code: 'ENOENT' }, 'failed install left no package or symlink')
+      t.equal(fs.readFileSync(path.join(npm.localPrefix, 'node_modules/keep.txt'), 'utf8'), 'keep')
+    })
+  }
+})
+
+t.test('strict install restores the previous dependency when an upgrade discovers node-gyp', async t => {
+  const lifecycleRuns = []
+  const project = { name: 'project', version: '1.0.0', dependencies: { 'native-addon': '1.0.0' } }
+  const lock = {
+    name: project.name,
+    version: project.version,
+    lockfileVersion: 3,
+    packages: {
+      '': project,
+      'node_modules/native-addon': {
+        version: '1.0.0', resolved: 'https://registry.npmjs.org/native-addon/-/native-addon-1.0.0.tgz',
+      },
+    },
+  }
+  const { npm, registry } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      audit: false,
+      fund: false,
+      'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: {
+      '@npmcli/run-script': async opts => {
+        lifecycleRuns.push(opts.event)
+        return { code: 0, signal: null }
+      },
+    },
+    prefixDir: {
+      'package.json': JSON.stringify(project),
+      'package-lock.json': JSON.stringify(lock),
+      node_modules: {
+        'native-addon': { 'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0' }), 'old.txt': 'keep' },
+      },
+      native: { 'package.json': JSON.stringify({ name: 'native-addon', version: '2.0.0' }), 'binding.gyp': '{}' },
+    },
+  })
+  const manifest = registry.manifest({ name: 'native-addon', versions: ['2.0.0'] })
+  await registry.package({ manifest })
+  await registry.tarball({ manifest: manifest.versions['2.0.0'], tarball: path.join(npm.localPrefix, 'native') })
+
+  await t.rejects(npm.exec('install', ['native-addon@2.0.0']), { code: 'ESTRICTALLOWSCRIPTS' })
+  t.strictSame(lifecycleRuns, [], 'no root lifecycle script was dispatched')
+  const installed = path.join(npm.localPrefix, 'node_modules/native-addon')
+  t.equal(fs.readFileSync(path.join(installed, 'old.txt'), 'utf8'), 'keep')
+  t.notOk(fs.existsSync(path.join(installed, 'binding.gyp')), 'new package was removed')
+  t.strictSame(JSON.parse(fs.readFileSync(path.join(npm.localPrefix, 'package.json'), 'utf8')), project)
+  t.strictSame(JSON.parse(fs.readFileSync(path.join(npm.localPrefix, 'package-lock.json'), 'utf8')), lock)
+})
+
+t.test('strict install reports a native build that default mode would run', async t => {
+  for (const strategy of ['hoisted', 'linked']) {
+    for (const approved of [false, true]) {
+      await t.test(`${strategy}, ${approved ? 'approved' : 'unreviewed'}`, async t => {
+        const runs = []
+        const runScript = async opts => {
+          if (opts.pkg?.name === 'native-addon') {
+            runs.push(opts.event)
+          }
+          return { code: 0, signal: null }
+        }
+        const { npm, registry } = await loadMockNpm(t, {
+          config: ({ home, globalPrefix }) => ({
+            audit: false,
+            fund: false,
+            'strict-allow-scripts': true,
+            'install-strategy': strategy,
+            userconfig: path.join(home, '.npmrc'),
+            globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+          }),
+          mocks: {
+            '@npmcli/run-script': runScript,
+            '@npmcli/arborist': tmock(t, '{ROOT}/workspaces/arborist/lib/arborist/index.js', {
+              '@npmcli/run-script': runScript,
+            }),
+          },
+          prefixDir: {
+            'package.json': JSON.stringify({
+              name: 'project',
+              version: '1.0.0',
+              ...(approved ? { allowScripts: { 'native-addon': true } } : {}),
+            }),
+            // the registry metadata does not record this tarball's gypfile: false,
+            // so default mode infers node-gyp rebuild and would run it if approved
+            native: {
+              'package.json': JSON.stringify({ name: 'native-addon', version: '1.0.0', gypfile: false }),
+              'binding.gyp': '{}',
+            },
+          },
+        })
+        const manifest = registry.manifest({ name: 'native-addon' })
+        await registry.package({ manifest })
+        await registry.tarball({
+          manifest: manifest.versions['1.0.0'],
+          tarball: path.join(npm.localPrefix, 'native'),
+        })
+
+        if (approved) {
+          await t.resolves(npm.exec('install', ['native-addon']))
+          t.strictSame(runs, ['install'], 'the approved build runs as it does in default mode')
+        } else {
+          await t.rejects(npm.exec('install', ['native-addon']), {
+            code: 'ESTRICTALLOWSCRIPTS',
+            message: /native-addon@1\.0\.0 \(install: node-gyp rebuild\)/,
+          })
+          t.strictSame(runs, [], 'the unreviewed build did not run')
+        }
+      })
+    }
+  }
+})
+
+t.test('linked strict install runs root lifecycle scripts only once', async t => {
+  for (const args of [[], ['./dep']]) {
+    await t.test(args.length ? 'install <pkg>' : 'bare install', async t => {
+      const rootRuns = []
+      const project = {}
+      const runScript = async opts => {
+        if ((opts.path === project.path || opts.pkg?.name === 'project') &&
+            ['preinstall', 'install', 'postinstall'].includes(opts.event)) {
+          rootRuns.push(opts.event)
+        }
+        return { code: 0, signal: null }
+      }
+      const { npm } = await loadMockNpm(t, {
+        config: ({ home, globalPrefix }) => ({
+          audit: false,
+          fund: false,
+          'strict-allow-scripts': true,
+          'install-strategy': 'linked',
+          userconfig: path.join(home, '.npmrc'),
+          globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+        }),
+        mocks: {
+          '@npmcli/run-script': runScript,
+          '@npmcli/arborist': tmock(t, '{ROOT}/workspaces/arborist/lib/arborist/index.js', {
+            '@npmcli/run-script': runScript,
+          }),
+        },
+        prefixDir: {
+          'package.json': JSON.stringify({
+            name: 'project',
+            version: '1.0.0',
+            scripts: { preinstall: 'root-pre', install: 'root-install', postinstall: 'root-post' },
+          }),
+          dep: { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+        },
+      })
+      project.path = npm.prefix
+
+      await npm.exec('install', args)
+      t.strictSame(rootRuns, args.length ? [] : ['preinstall', 'install', 'postinstall'],
+        'arborist does not repeat or add root lifecycle scripts')
+    })
+  }
+})
+
+t.test('install with an extraneous local link', async t => {
+  const setup = (t, config = {}) => loadMockNpm(t, {
+    config: { audit: false, fund: false, 'package-lock': false, ...config },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'host', version: '1.0.0' }),
+      foo: {
+        'package.json': JSON.stringify({
+          name: 'foo',
+          version: '1.0.0',
+          scripts: { install: 'echo linked-install' },
+        }),
+      },
+      node_modules: { foo: t.fixture('symlink', '../foo') },
+    },
+  })
+
+  await t.test('strict mode rejects a retained link target', async t => {
+    const { npm, assert } = await setup(t, { 'strict-allow-scripts': true })
+    await t.rejects(npm.exec('install', []), {
+      code: 'ESTRICTALLOWSCRIPTS',
+      message: /foo@1\.0\.0/,
+    })
+    assert.fileShouldExist('node_modules/foo/package.json')
+  })
+
+  await t.test('normal mode keeps the blocked-script warning', async t => {
+    const { npm, logs } = await setup(t)
+    await npm.exec('install', [])
+    const warnings = logs.warn.byTitle('install-scripts').join('\n')
+    t.match(warnings, /1 package had install scripts blocked/)
+    t.match(warnings, /foo@1\.0\.0/)
+  })
+
+  await t.test('JSON keeps the blocked-script entry', async t => {
+    const { npm, joinedOutput } = await setup(t, { json: true })
+    await npm.exec('install', [])
+    t.strictSame(JSON.parse(joinedOutput()).unreviewedScripts, [{
+      name: 'foo',
+      version: '1.0.0',
+      path: path.join(npm.prefix, 'foo'),
+      scripts: { install: 'echo linked-install' },
+    }])
+  })
+
+  await t.test('the bypass still rebuilds the retained link', async t => {
+    const { npm } = await setup(t, {
+      'strict-allow-scripts': true,
+      'dangerously-allow-all-scripts': true,
+    })
+    let calls = 0
+    spawk.spawn(/.*/, args => {
+      calls++
+      return args.includes('echo linked-install')
+    })
+    await npm.exec('install', [])
+    t.equal(calls, 1, 'ran the linked package install script')
+  })
+
+  await t.test('pruning the link does not reject or warn about its detached target', async t => {
+    const { npm, logs, assert } = await setup(t, {
+      'strict-allow-scripts': true,
+      'package-lock': true,
+    })
+    await npm.exec('install', [])
+    assert.fileShouldNotExist('node_modules/foo')
+    assert.fileShouldExist('foo/package.json')
+    t.strictSame(logs.warn.byTitle('install-scripts'), [])
+  })
+})
+
+t.test('install with lockfile-only orphans', async t => {
+  const testOrphan = async (t, {
+    workspace = true,
+    allowScripts,
+    strict = true,
+    json = false,
+  } = {}) => {
+    const { npm, registry, assert, logs, clearOutput, joinedOutput } = await loadMockNpm(t, {
+      config: { audit: false, fund: false, 'strict-allow-scripts': strict, json },
+      prefixDir: orphanFixture(t, { workspace, allowScripts }),
+    })
+    const manifest = registry.manifest({ name: 'abbrev' })
+    await registry.tarball({
+      manifest: manifest.versions['1.0.0'],
+      tarball: path.join(npm.prefix, 'tarballs/abbrev@1.0.0'),
+    })
+
+    await npm.exec('install', [])
+
+    assert.packageInstalled('node_modules/abbrev@1.0.0')
+    assert.fileShouldNotExist('app/node_modules/abbrev/node_modules/orphan')
+    t.strictSame(logs.warn.byTitle('install-scripts'), [], 'no orphan warning')
+    if (json) {
+      t.notOk(Object.hasOwn(JSON.parse(joinedOutput()), 'unreviewedScripts'), 'no orphan entry')
+    } else {
+      clearOutput()
+      await npm.exec('install-scripts', ['ls'])
+      t.match(joinedOutput(), /No packages with unreviewed install scripts/)
+    }
+  }
+
+  for (const workspace of [true, false]) {
+    for (const allowScripts of [undefined, { orphan: false }]) {
+      const source = workspace ? 'workspace' : 'file link'
+      const policy = allowScripts ? 'denied' : 'unreviewed'
+      for (const strict of [false, true]) {
+        await t.test(`${source}, ${policy} orphan, strict=${strict}`,
+          t => testOrphan(t, { workspace, allowScripts, strict }))
+      }
+    }
+  }
+
+  await t.test('JSON excludes the orphan', t => testOrphan(t, { json: true }))
+
+  await t.test('still rejects a required unreviewed package', async t => {
+    const { npm } = await loadMockNpm(t, {
+      config: { audit: false, 'strict-allow-scripts': true },
+      prefixDir: orphanFixture(t, { requiredScripts: true }),
+    })
+    await t.rejects(npm.exec('install', []), {
+      code: 'ESTRICTALLOWSCRIPTS',
+      message: /1 package\(s\) have install scripts not covered by allowScripts:\n {2}abbrev@1\.0\.0/,
+    })
   })
 })
 

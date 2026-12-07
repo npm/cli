@@ -10,24 +10,13 @@ if (-not (Test-Path $NODE_EXE)) {
   $NODE_EXE="node"
 }
 
-$NPM_PREFIX_JS="$PSScriptRoot/node_modules/npm/bin/npm-prefix.js"
-$NPM_CLI_JS="$PSScriptRoot/node_modules/npm/bin/npm-cli.js"
-$NPM_PREFIX=(& $NODE_EXE $NPM_PREFIX_JS)
-
-if ($LASTEXITCODE -ne 0) {
-  Write-Host "Could not determine Node.js install directory"
-  exit 1
-}
-
-$NPM_PREFIX_NPM_CLI_JS="$NPM_PREFIX/node_modules/npm/bin/npm-cli.js"
-if (Test-Path $NPM_PREFIX_NPM_CLI_JS) {
-  $NPM_CLI_JS=$NPM_PREFIX_NPM_CLI_JS
-}
+# npm-shim.js picks this npm or the one in the global prefix, in the same node process.
+$NPM_SHIM_JS="$PSScriptRoot/node_modules/npm/bin/npm-shim.js"
 
 if ($MyInvocation.ExpectingInput) { # takes pipeline input
-  $input | & $NODE_EXE $NPM_CLI_JS $args
+  $input | & $NODE_EXE $NPM_SHIM_JS npm $args
 } elseif (-not $MyInvocation.Line) { # used "-File" argument
-  & $NODE_EXE $NPM_CLI_JS $args
+  & $NODE_EXE $NPM_SHIM_JS npm $args
 } else { # used "-Command" argument
   if (($MyInvocation | Get-Member -Name 'Statement') -and $MyInvocation.Statement) {
     $NPM_ORIGINAL_COMMAND = $MyInvocation.Statement
@@ -41,7 +30,7 @@ if ($MyInvocation.ExpectingInput) { # takes pipeline input
     EndBlock.Statements.PipelineElements.CommandElements.Extent.Text
   $NPM_ARGS = ($NPM_COMMAND_ARRAY | Select-Object -Skip 1) -join ' '
 
-  $NPM_COMMAND = [ScriptBlock]::Create("& `$NODE_EXE `$NPM_CLI_JS $NPM_ARGS")
+  $NPM_COMMAND = [ScriptBlock]::Create("& `$NODE_EXE `$NPM_SHIM_JS npm $NPM_ARGS")
   . $NPM_COMMAND
 }
 

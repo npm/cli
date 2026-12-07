@@ -108,17 +108,28 @@ t.test('run shims', t => {
           npm: t.fixture('symlink', ROOT),
         },
       },
-      // put in a shim that ONLY prints the intended global prefix,
-      // and should not be used for anything else.
+      // the real entry point of the shims, and a fake of the helper it uses to
+      // find the global prefix: it ONLY returns the intended global prefix.
+      // npm-prefix.js is the same, for the WSL path of the bash shims.
       node_modules: {
         npm: {
           bin: {
+            'npm-shim.js': readFileSync(join(BIN, 'npm-shim.js'), 'utf-8'),
             'npm-prefix.js': `
               const { resolve } = require('path')
               console.log(process.env.NPM_SHIM_PREFIX || resolve(__dirname, '../../../global-prefix'))
             `,
             'npx-cli.js': `throw new Error('local npx should not be called')`,
             'npm-cli.js': `throw new Error('local npm should not be called')`,
+          },
+          lib: {
+            cli: {
+              'global-prefix.js': `
+                const { resolve } = require('path')
+                module.exports = async () =>
+                  process.env.NPM_SHIM_PREFIX || resolve(__dirname, '../../../../global-prefix')
+              `,
+            },
           },
         },
       },
@@ -234,7 +245,9 @@ t.test('run shims', t => {
     chmodSync(join(path, shim), 0o755)
   }
 
-  const { ProgramFiles = '/', SystemRoot = '/', NYC_CONFIG, WINDOWS_SHIMS_TEST } = process.env
+  const {
+    ProgramFiles = '/', SystemRoot = '/', NYC_CONFIG, WINDOWS_SHIMS_TEST, CYGWIN_ROOT,
+  } = process.env
   const skipDefault = WINDOWS_SHIMS_TEST || process.platform === 'win32'
     ? null : 'test not relevant on platform'
 
@@ -245,12 +258,16 @@ t.test('run shims', t => {
     git: join(ProgramFiles, 'Git', 'bin', 'bash.exe'),
     'user git': join(ProgramFiles, 'Git', 'usr', 'bin', 'bash.exe'),
     wsl: join(SystemRoot, 'System32', 'bash.exe'),
-    cygwin: resolve(SystemRoot, '/', 'cygwin64', 'bin', 'bash.exe'),
+    cygwin: CYGWIN_ROOT && join(CYGWIN_ROOT, 'bin', 'bash.exe'),
   }).map(([name, cmd]) => {
     let match = {}
     const skip = { reason: skipDefault, fail: WINDOWS_SHIMS_TEST }
-    const isBash = cmd.endsWith('bash.exe')
+    const isBash = name === 'cygwin' || cmd.endsWith('bash.exe')
     const testName = `${name} ${isBash ? 'bash' : ''}`.trim()
+
+    if (!skip.reason && name === 'cygwin' && !CYGWIN_ROOT) {
+      skip.reason = 'CYGWIN_ROOT is not set'
+    }
 
     if (!skip.reason) {
       if (isBash) {
@@ -296,7 +313,7 @@ t.test('run shims', t => {
   })
 
   const matchCmd = (t, cmd, bin, match, params, expected, resultMatch = {},
-    { file = false, pipelineInput } = {}) => {
+    { file = false, pipelineInput, fullPath } = {}) => {
     const args = []
     const opts = {
       file,
@@ -311,7 +328,9 @@ t.test('run shims', t => {
         cmd = `${bin}.cmd`
         break
       case 'bash.exe':
-        args.push(bin)
+        // with a directory in $0 the shim starts node only once; without one
+        // it finds npm through node, as a Cygwin login shell changes directory
+        args.push(fullPath ? `"${join(path, bin).replaceAll('\\', '/')}"` : bin)
         break
       case 'powershell.exe':
       case 'pwsh.exe':
@@ -370,6 +389,8 @@ t.test('run shims', t => {
     { bin: 'npx', params: ['.', 'exit-7'], expected: '', resultMatch: { status: 7, stderr: /shim failure/ }, spawnOpts: { file: true }, powershellOnly: true },
     { bin: 'npm', params: ['stdin'], expected: JSON.stringify({ args: ['stdin'], input: STDIN_INPUT }), spawnOpts: { pipelineInput: STDIN_INPUT }, powershellOnly: true },
     { bin: 'npx', params: ['stdin'], expected: JSON.stringify({ args: ['stdin'], input: STDIN_INPUT }), spawnOpts: { pipelineInput: STDIN_INPUT }, powershellOnly: true },
+    { bin: 'npm', params: ['help'], expected: `npm@${version} ${ROOT}`, spawnOpts: { fullPath: true } },
+    { bin: 'npx', params: ['--version'], expected: version, spawnOpts: { fullPath: true } },
   ]
 
   // ensure that all tests are either run or skipped
@@ -393,6 +414,8 @@ t.test('run shims', t => {
           (bin === 'npx' && params[0].startsWith('.'))
         )) {
           t.skip("`cygwin bash` doesn't respect option `{ cwd: path }` when calling `spawnSync`")
+        } else if (spawnOpts?.fullPath && !['git bash', 'user git bash', 'cygwin bash'].includes(name)) {
+          t.skip(`${name} runs the shim by name only`)
         } else {
           matchCmd(t, cmd, bin, match, params, expected, resultMatch, spawnOpts)
         }

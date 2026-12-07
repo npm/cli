@@ -1,15 +1,13 @@
 // mixin implementing the reify method
 const PackageJson = require('@npmcli/package-json')
-const hgi = require('hosted-git-info')
 const npa = require('npm-package-arg')
 const packageContents = require('@npmcli/installed-package-contents')
 const pacote = require('pacote')
-const { pickRegistry } = require('npm-registry-fetch')
 const promiseAllRejectLate = require('promise-all-reject-late')
 const runScript = require('@npmcli/run-script')
 const { callLimit: promiseCallLimit } = require('promise-call-limit')
 const { depth: dfwalk } = require('treeverse')
-const { dirname, resolve, relative, join, sep } = require('node:path')
+const { dirname, resolve, relative, join, sep, toNamespacedPath } = require('node:path')
 const { log, time } = require('proc-log')
 const { existsSync, realpathSync } = require('node:fs')
 const { lstat, mkdir, readdir, readlink, rm, symlink } = require('node:fs/promises')
@@ -18,6 +16,10 @@ const { subset, intersects } = require('semver')
 const { walkUp } = require('walk-up-path')
 
 const AuditReport = require('../audit-report.js')
+const {
+  isRegistryResolvedTarball,
+  registryResolved,
+} = require('../registry-resolved.js')
 const Diff = require('../diff.js')
 const calcDepFlags = require('../calc-dep-flags.js')
 const debug = require('../debug.js')
@@ -42,6 +44,7 @@ const _build = Symbol.for('build')
 
 // shared by rebuild mixin
 const _trashList = Symbol.for('trashList')
+const _bundledPayloadPaths = Symbol.for('bundledPayloadPaths')
 const _handleOptionalFailure = Symbol.for('handleOptionalFailure')
 const _loadTrees = Symbol.for('loadTrees')
 // defined by rebuild mixin
@@ -68,6 +71,13 @@ const _resolvedAdd = Symbol.for('resolvedAdd')
 // used by build-ideal-tree mixin
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
 
+// List each failure so the CLI shows which paths still need attention.
+const strictRollbackError = (failures, cause) => Object.assign(new global.AggregateError(failures, [
+  'Failed to restore the previous installation:',
+  ...failures.map(failure => `  ${failure.message}: ${failure.cause.message}`),
+  'Fix these errors, then run the install again to repair node_modules.',
+].join('\n'), { cause }), { code: 'EREIFYROLLBACK' })
+
 module.exports = cls => class Reifier extends cls {
   #bundleMissing = new Set() // child nodes we'd EXPECT to be included in a bundle, but aren't
   #bundleUnpacked = new Set() // the nodes we unpack to read their bundles
@@ -77,6 +87,7 @@ module.exports = cls => class Reifier extends cls {
   #retiredUnchanged = {}
   #sparseTreeDirs = new Set()
   #sparseTreeRoots = new Set()
+  #createdLinks = new Set()
   #linkedActualForDiff = null
   // Under the linked strategy the audit runs against this non-isolated ideal tree.
   // The isolated tree's inventory has no queryable indexes and its edges route through symlinks, so auditing it reports no vulnerabilities.
@@ -86,6 +97,7 @@ module.exports = cls => class Reifier extends cls {
     super(options)
 
     this[_trashList] = new Set()
+    this[_bundledPayloadPaths] = new Set()
   }
 
   // public method
@@ -302,6 +314,8 @@ module.exports = cls => class Reifier extends cls {
   }
 
   async #reifyPackages () {
+    this.#createdLinks.clear()
+    this[_bundledPayloadPaths].clear()
     // we don't submit the audit report or write to disk on dry runs
     if (this.options.dryRun) {
       return
@@ -568,16 +582,23 @@ module.exports = cls => class Reifier extends cls {
       })
   }
 
-  [_rollbackRetireShallowNodes] (er) {
+  [_rollbackRetireShallowNodes] (er, failures = []) {
     const timeEnd = time.start('reify:rollback:retireShallow')
     const moves = this.#retiredPaths
+    // keep restoring after a failure; strict rejections report every path
+    // that could not be restored, other errors keep ignoring them
     const movePromises = Object.entries(moves)
-      .map(([from, to]) => this[_renamePath](to, from))
-    return promiseAllRejectLate(movePromises)
-      // ignore subsequent rollback errors
-      .catch(() => {})
+      .map(([from, to]) => this[_renamePath](to, from).catch(cause => {
+        if (er?.code === 'ESTRICTALLOWSCRIPTS') {
+          failures.push(new Error(`Failed to restore ${from}`, { cause }))
+        }
+      }))
+    return Promise.all(movePromises)
       .then(timeEnd)
       .then(() => {
+        if (failures.length) {
+          throw strictRollbackError(failures, er)
+        }
         throw er
       })
   }
@@ -630,23 +651,32 @@ module.exports = cls => class Reifier extends cls {
     })).then(timeEnd)
   }
 
-  [_rollbackCreateSparseTree] (er) {
+  async [_rollbackCreateSparseTree] (er) {
     const timeEnd = time.start('reify:rollback:createSparse')
     // cut the roots of the sparse tree that were created, not the leaves
     const roots = this.#sparseTreeRoots
     // also delete the moves that we retired, so that we can move them back
     const failures = []
-    const targets = [...roots, ...Object.keys(this.#retiredPaths)]
-    const unlinks = targets
-      .map(path => rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er])))
-    return promiseAllRejectLate(unlinks).then(() => {
-      // eslint-disable-next-line promise/always-return
-      if (failures.length) {
-        log.warn('cleanup', 'Failed to remove some directories', failures)
+    if (er?.code === 'ESTRICTALLOWSCRIPTS') {
+      for (const path of [...this.#createdLinks].sort((a, b) => b.length - a.length)) {
+        await rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er]))
       }
-    })
-      .then(timeEnd)
-      .then(() => this[_rollbackRetireShallowNodes](er))
+    }
+    // On Windows mkdir can return a \\?\ path for a directory that is also
+    // listed without it, so compare normalized forms to remove each only once.
+    const targets = new Map([...roots, ...Object.keys(this.#retiredPaths)]
+      .map(path => [toNamespacedPath(resolve(path)), path]))
+    const unlinks = [...targets.values()]
+      .map(path => rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er])))
+    await promiseAllRejectLate(unlinks)
+    if (failures.length) {
+      log.warn('cleanup', 'Failed to remove some directories', failures)
+    }
+    timeEnd()
+    const cleanupErrors = er?.code === 'ESTRICTALLOWSCRIPTS'
+      ? failures.map(([path, cause]) => new Error(`Failed to remove ${path}`, { cause }))
+      : []
+    return this[_rollbackRetireShallowNodes](er, cleanupErrors)
   }
 
   // create a symlink for Links, extract for Nodes
@@ -705,10 +735,11 @@ module.exports = cls => class Reifier extends cls {
       // Do the best with what we have, or else remove it from the tree
       // entirely, since we can't possibly reify it.
       let res = null
+      let resolved = node.resolved
       if (node.resolved) {
-        const registryResolved = this.#registryResolved(node.resolved)
-        if (registryResolved) {
-          res = `${node.name}@${registryResolved}`
+        resolved = registryResolved(node.resolved, this.options)
+        if (resolved) {
+          res = `${node.name}@${resolved}`
         }
       } else if (node.package.name && node.version) {
         res = `${node.package.name}@${node.version}`
@@ -739,7 +770,7 @@ module.exports = cls => class Reifier extends cls {
       })
       await pacote.extract(res, node.path, {
         ...this.options,
-        resolved: node.resolved,
+        resolved,
         integrity: node.integrity,
         // A node counts as "root" for allow-* enforcement if it satisfies at least one valid dependency edge declared by the project root or a workspace.
         // node.parent is unsafe here: after hoisting, transitive packages can have the project root as their tree parent.
@@ -748,8 +779,10 @@ module.exports = cls => class Reifier extends cls {
           e.valid && (e.from?.isProjectRoot || e.from?.isWorkspace)
         ),
         // pacote's npa re-parses our `name@URL` spec as type=remote, so allowRemote would mis-fire on registry tarballs.
-        // Override only when we can prove the URL is registry-mediated; see #isRegistryResolvedTarball.
-        ...(this.#isRegistryResolvedTarball(node) ? { allowRemote: 'all' } : {}),
+        // Override only when we can prove the URL is registry-mediated; see isRegistryResolvedTarball.
+        // Do not let pacote replace the checked URL again.
+        ...(isRegistryResolvedTarball(node, this.options)
+          ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
       })
       // store nodes don't use Node class so node.package doesn't get updated
       if (node.isInStore) {
@@ -767,6 +800,24 @@ module.exports = cls => class Reifier extends cls {
       return
     }
 
+    if (this.options.strictAllowScripts && !this.options.ignoreScripts &&
+        !this.options.dangerouslyAllowAllScripts && !this.#retiredPaths[node.path]) {
+      let exists = true
+      try {
+        await lstat(node.path)
+      } catch (er) {
+        if (er.code !== 'ENOENT') {
+          throw er
+        }
+        exists = false
+      }
+      if (exists) {
+        const retired = retirePath(node.path)
+        await this[_renamePath](node.path, retired)
+        this.#retiredPaths[node.path] = retired
+        this[_trashList].add(retired)
+      }
+    }
     await rm(node.path, { recursive: true, force: true })
 
     // symlink
@@ -781,7 +832,8 @@ module.exports = cls => class Reifier extends cls {
     }
 
     await mkdir(dir, { recursive: true })
-    return symlink(rel, node.path, 'junction')
+    await symlink(rel, node.path, 'junction')
+    this.#createdLinks.add(node.path)
   }
 
   // apply a registered patch to a freshly extracted node, after extract and before rebuild
@@ -982,80 +1034,6 @@ module.exports = cls => class Reifier extends cls {
     return realpathSync(child.path) !== realpathSync(child.realpath)
   }
 
-  // When extracting a registry-resolved package, the spec we hand to pacote is name@URL.
-  // pacote re-parses that with npa and gets spec.type === 'remote', so without an override the allow-remote gate would fire on every registry tarball (both =none and =root mis-fire).
-  // Returns true only when we are confident this is a registry-mediated install.
-  #isRegistryResolvedTarball (node) {
-    if (!node.resolved || !node.isRegistryDependency) {
-      return false
-    }
-    try {
-      // Match the effective fetch URL, not the raw lockfile value.
-      // #registryResolved applies replace-registry-host, rewriting a public-registry pin to the configured proxy/mirror so it matches.
-      const resolvedURL = new URL(this.#registryResolved(node.resolved))
-      // pickRegistry only consults spec.scope, so a bare-name (tag) parse is sufficient and avoids a node.version dependency.
-      const registry = new URL(pickRegistry(npa(node.name), this.options))
-      const registryPath = registry.pathname.replace(/\/?$/, '/')
-      return resolvedURL.origin === registry.origin &&
-        (registryPath === '/' || resolvedURL.pathname.startsWith(registryPath))
-    } catch {
-      return false
-    }
-  }
-
-  #registryResolved (resolved) {
-    // the default registry url is a magic value meaning "the currently
-    // configured registry".
-    // `resolved` must never be falsey.
-    //
-    // XXX: use a magic string that isn't also a valid value, like
-    // ${REGISTRY} or something.  This has to be threaded through the
-    // Shrinkwrap and Node classes carefully, so for now, just treat
-    // the default reg as the magical animal that it has been.
-    try {
-      const resolvedURL = hgi.parseUrl(resolved)
-      const registryURL = new URL(this.registry)
-      const registryPath = registryURL.pathname.replace(/\/$/, '')
-
-      let matchURL = null
-      try {
-        matchURL = new URL(this.options.replaceRegistryHost)
-      } catch {
-        // keep matchURL null
-      }
-
-      const matchHost = matchURL?.hostname ?? this.options.replaceRegistryHost
-      const matchPath = matchURL?.pathname.replace(/\/$/, '') ?? null
-      const hasPathPrefix = (pathname, prefix) =>
-        pathname === prefix || pathname.startsWith(`${prefix}/`)
-
-      const hostMatches = this.options.replaceRegistryHost === 'always' || matchHost === resolvedURL.hostname
-      const pathMatches = !matchPath || hasPathPrefix(resolvedURL.pathname, matchPath)
-
-      if (!hostMatches || !pathMatches) {
-        return resolved
-      }
-
-      resolvedURL.protocol = registryURL.protocol
-      resolvedURL.hostname = registryURL.hostname
-      resolvedURL.port = registryURL.port
-
-      if (matchPath) {
-        // full-URL prefix: swap old path prefix for the registry path
-        resolvedURL.pathname = registryPath + resolvedURL.pathname.slice(matchPath.length)
-      } else if (registryPath && !hasPathPrefix(resolvedURL.pathname, registryPath)) {
-        // host-only: prepend registry path if not already present
-        resolvedURL.pathname = registryPath + resolvedURL.pathname
-      }
-
-      return resolvedURL.toString()
-    } catch {
-      // if we could not parse the url at all then returning nothing
-      // here means it will get removed from the tree in the next step
-      return undefined
-    }
-  }
-
   // bundles are *sort of* like shrinkwraps, in that the branch is defined
   // by the contents of the package.  however, in their case, rather than
   // shipping a virtual tree that must be reified, they ship an entire
@@ -1144,6 +1122,7 @@ module.exports = cls => class Reifier extends cls {
               if (node.package._id) {
                 // it's actually in the bundle if it gets transplanted
                 notTransplanted.delete(node.name)
+                this[_bundledPayloadPaths].add(node.path)
                 return true
               } else {
                 return false
@@ -1396,15 +1375,26 @@ module.exports = cls => class Reifier extends cls {
     const moves = this.#retiredPaths
     // flip the mapping around to go back
     const realFolders = new Map(Object.entries(moves).map(([k, v]) => [v, k]))
+    const strict = er?.code === 'ESTRICTALLOWSCRIPTS'
+    const failures = []
     const promises = Object.entries(this.#retiredUnchanged)
       .map(([retireFolder, nodes]) => promiseAllRejectLate(nodes.map(node => {
         const realFolder = realFolders.get(retireFolder)
         const rel = relative(realFolder, node.path)
         const fromPath = resolve(retireFolder, rel)
-        return this[_moveContents]({ ...node, path: fromPath }, node.path)
+        const moved = this[_moveContents]({ ...node, path: fromPath }, node.path)
+        // strict rejections report every child that could not be moved back
+        return strict ? moved.catch(cause => {
+          failures.push(new Error(`Failed to restore ${node.path}`, { cause }))
+        }) : moved
       })))
     return promiseAllRejectLate(promises)
-      .then(() => this[_rollbackCreateSparseTree](er))
+      .then(() => {
+        if (failures.length) {
+          throw strictRollbackError(failures, er)
+        }
+        return this[_rollbackCreateSparseTree](er)
+      })
   }
 
   [_build] () {

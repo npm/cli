@@ -1,6 +1,39 @@
 const t = require('tap')
+const mockGlobals = require('@npmcli/mock-globals')
+const tmock = require('../fixtures/tmock')
 const { spawnSync } = require('node:child_process')
 const { resolve, join } = require('node:path')
+
+const mockPrefix = async (t, globalPrefix) => {
+  const logs = []
+  const errors = []
+  const exits = []
+  mockGlobals(t, {
+    'console.log': (...msg) => logs.push(msg),
+    'console.error': (...msg) => errors.push(msg),
+    'process.exit': (code) => exits.push(code),
+  })
+  tmock(t, '{BIN}/npm-prefix.js', { '{LIB}/cli/global-prefix.js': globalPrefix })
+  await new Promise(r => setImmediate(r))
+  return { logs, errors, exits }
+}
+
+t.test('prints the global prefix', async t => {
+  const { logs, errors, exits } = await mockPrefix(t, async () => '/global/prefix')
+  t.strictSame(logs, [['/global/prefix']])
+  t.strictSame(errors, [])
+  t.strictSame(exits, [])
+})
+
+t.test('exits 1 if the global prefix cannot be determined', async t => {
+  const err = new Error('bad config')
+  const { logs, errors, exits } = await mockPrefix(t, async () => {
+    throw err
+  })
+  t.strictSame(logs, [])
+  t.strictSame(errors, [[err]])
+  t.strictSame(exits, [1])
+})
 
 const prefixScript = resolve(__dirname, '../../bin/npm-prefix.js')
 
@@ -49,25 +82,4 @@ t.test('shim prefix discovery ignores project-controlled configuration', async t
       t.end()
     })
   }
-})
-
-t.test('shim prefix discovery reports configuration errors', t => {
-  const path = t.testdir({
-    'config.npmrc': '',
-  })
-  const configFile = join(path, 'config.npmrc')
-  const result = spawnSync(process.execPath, [prefixScript], {
-    cwd: path,
-    env: {
-      HOME: path,
-      PREFIX: path,
-      npm_config_userconfig: configFile,
-      npm_config_globalconfig: configFile,
-    },
-    encoding: 'utf8',
-  })
-  t.equal(result.status, 1, 'configuration failure exits unsuccessfully')
-  t.equal(result.stdout, '', 'does not emit a success-shaped prefix')
-  t.match(result.stderr, /double-loading config/, 'reports the configuration error')
-  t.end()
 })

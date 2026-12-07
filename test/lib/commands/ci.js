@@ -6,6 +6,8 @@ const {
   loadNpmWithRegistry: loadMockNpm,
   workspaceMock,
 } = require('../../fixtures/mock-npm')
+const orphanFixture = require('../../fixtures/allow-scripts-orphan.js')
+const tspawk = require('../../fixtures/tspawk.js')
 
 // t.cleanSnapshot = str => str.replace(/ in [0-9ms]+/g, ' in {TIME}')
 
@@ -411,6 +413,142 @@ t.test('should throw error when ideal inventory mismatches virtual', async t => 
   )
   const nmTestFile = path.join(npm.prefix, 'node_modules', 'test-file')
   t.equal(fs.existsSync(nmTestFile), true, 'does not remove node_modules')
+})
+
+t.test('ci rejects a node-gyp script discovered after extraction', async t => {
+  tspawk(t)
+  const lifecycleRuns = []
+  const { npm, registry } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      audit: false,
+      fund: false,
+      'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: {
+      '@npmcli/run-script': async opts => {
+        lifecycleRuns.push(opts.event)
+        return { code: 0, signal: null }
+      },
+    },
+    prefixDir: {
+      'package.json': JSON.stringify(packageJson),
+      'package-lock.json': JSON.stringify(packageLock),
+      abbrev: { ...abbrev, 'binding.gyp': '{}' },
+      node_modules: { 'old.txt': 'removed by ci' },
+    },
+  })
+  const manifest = registry.manifest({ name: 'abbrev' })
+  await registry.tarball({
+    manifest: manifest.versions['1.0.0'],
+    tarball: path.join(npm.prefix, 'abbrev'),
+  })
+
+  await t.rejects(npm.exec('ci', []), {
+    code: 'ESTRICTALLOWSCRIPTS',
+    message: /abbrev@1\.0\.0 \(install: node-gyp rebuild\)/,
+  })
+  t.strictSame(lifecycleRuns, ['preinstall'], 'only the root preinstall was dispatched')
+  t.notOk(fs.existsSync(path.join(npm.prefix, 'node_modules', 'abbrev')), 'new package was rolled back')
+  t.notOk(fs.existsSync(path.join(npm.prefix, 'node_modules', 'old.txt')), 'ci removed the old tree first')
+})
+
+t.test('ci with lockfile-only orphans', async t => {
+  tspawk(t)
+  const testOrphan = async (t, {
+    workspace = true,
+    allowScripts,
+    strict = true,
+    json = false,
+  } = {}) => {
+    const prefixDir = orphanFixture(t, { workspace, allowScripts })
+    const { npm, registry, assert, logs, clearOutput, joinedOutput } = await loadMockNpm(t, {
+      config: { audit: false, fund: false, 'strict-allow-scripts': strict, json },
+      prefixDir,
+    })
+    const manifest = registry.manifest({ name: 'abbrev' })
+    await registry.tarball({
+      manifest: manifest.versions['1.0.0'],
+      tarball: path.join(npm.prefix, 'tarballs/abbrev@1.0.0'),
+    })
+
+    await npm.exec('ci', [])
+
+    assert.packageInstalled('node_modules/abbrev@1.0.0')
+    assert.fileShouldNotExist('app/node_modules/abbrev/node_modules/orphan')
+    t.equal(
+      fs.readFileSync(path.join(npm.prefix, 'package-lock.json'), 'utf8'),
+      prefixDir['package-lock.json'],
+      'does not change the lockfile'
+    )
+    t.strictSame(logs.warn.byTitle('install-scripts'), [], 'no orphan warning')
+    if (json) {
+      t.notOk(Object.hasOwn(JSON.parse(joinedOutput()), 'unreviewedScripts'), 'no orphan entry')
+    } else {
+      clearOutput()
+      await npm.exec('install-scripts', ['ls'])
+      t.match(joinedOutput(), /No packages with unreviewed install scripts/)
+    }
+  }
+
+  for (const workspace of [true, false]) {
+    for (const allowScripts of [undefined, { orphan: false }]) {
+      const source = workspace ? 'workspace' : 'file link'
+      const policy = allowScripts ? 'denied' : 'unreviewed'
+      for (const strict of [false, true]) {
+        await t.test(`${source}, ${policy} orphan, strict=${strict}`,
+          t => testOrphan(t, { workspace, allowScripts, strict }))
+      }
+    }
+  }
+
+  await t.test('JSON excludes the orphan', t => testOrphan(t, { json: true }))
+
+  await t.test('still rejects a required unreviewed package', async t => {
+    const { npm } = await loadMockNpm(t, {
+      config: { audit: false, 'strict-allow-scripts': true },
+      prefixDir: orphanFixture(t, { requiredScripts: true }),
+    })
+    await t.rejects(npm.exec('ci', []), {
+      code: 'ESTRICTALLOWSCRIPTS',
+      message: /1 package\(s\) have install scripts not covered by allowScripts:\n {2}abbrev@1\.0\.0/,
+    })
+  })
+})
+
+t.test('strict ci reports a policy error, not a parse error, for an unreadable stale manifest', async t => {
+  const project = { name: 'project', version: '1.0.0', dependencies: { dep: '1.0.0' } }
+  const { npm } = await loadMockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      audit: false,
+      'strict-allow-scripts': true,
+      userconfig: path.join(home, '.npmrc'),
+      globalconfig: path.join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    prefixDir: {
+      'package.json': JSON.stringify(project),
+      'package-lock.json': JSON.stringify({
+        name: project.name,
+        version: project.version,
+        lockfileVersion: 3,
+        packages: {
+          '': project,
+          'node_modules/dep': {
+            version: '1.0.0', resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+          },
+        },
+      }),
+      node_modules: { dep: { 'package.json': '{', 'binding.gyp': '{}' } },
+    },
+  })
+
+  await t.rejects(npm.exec('ci', []), {
+    code: 'ESTRICTALLOWSCRIPTS',
+    message: /dep@1\.0\.0 \(install: node-gyp rebuild\)/,
+  })
+  t.ok(fs.existsSync(path.join(npm.prefix, 'node_modules/dep/binding.gyp')),
+    'the check runs before the previous node_modules is removed')
 })
 
 t.test('should remove dirty node_modules with unhoisted workspace module', async t => {
