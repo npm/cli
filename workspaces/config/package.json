@@ -1,6 +1,6 @@
 {
   "name": "@npmcli/config",
-  "version": "10.14.1",
+  "version": "10.14.2",
   "files": [
     "bin/",
     "lib/"

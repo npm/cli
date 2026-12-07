@@ -1,5 +1,14 @@
 # Changelog
 
+## [11.21.4](https://github.com/npm/cli/compare/v11.21.3...v11.21.4) (2026-12-07)
+### Bug Fixes
+* [`565732d`](https://github.com/npm/cli/commit/565732d63aaa1e10e25d1f58191afe3ce3aa2dd1) [#10420](https://github.com/npm/cli/pull/10420) start node once per call in the Windows npm/npx shims (#10420) (@jeffkl, @azchohfi, @Copilot)
+
+
+### Dependencies
+
+* [workspace](https://github.com/npm/cli/releases/tag/config-v10.14.2): `@npmcli/config@10.14.2`
+
 ## [11.21.3](https://github.com/npm/cli/compare/v11.21.2...v11.21.3) (2026-11-17)
 ### Bug Fixes
 * [`893a759`](https://github.com/npm/cli/commit/893a75960dc4f8e6e3d039fde935f94ceee35fde) [#10246](https://github.com/npm/cli/pull/10246) treat UCRT64 Git Bash as a unix shell on Windows (#10246) (@github-actions[bot], @ump45nose)
