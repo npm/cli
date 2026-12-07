@@ -11,6 +11,7 @@ const mockNpm = async (t, { noLog, libnpmexec, initPackageJson, ...opts } = {}) 
   const res = await _mockNpm(t, {
     ...opts,
     mocks: {
+      ...opts.mocks,
       ...(libnpmexec ? { libnpmexec } : {}),
       ...(initPackageJson ? { 'init-package-json': initPackageJson } : {}),
     },
@@ -31,6 +32,65 @@ t.test('displays output', async t => {
 
   await npm.exec('init', [])
   t.matchSnapshot(joinedOutput(), 'displays helper info')
+})
+
+t.test('workspace init rejects invalid strict policy before creating files', async t => {
+  for (const includeRoot of [false, true]) {
+    await t.test(`include root: ${includeRoot}`, async t => {
+      let templates = 0
+      const { npm, prefix } = await mockNpm(t, {
+        prefixDir: { 'package.json': JSON.stringify({ name: 'project', version: '1.0.0' }) },
+        config: ({ home, globalPrefix }) => ({
+          workspace: 'packages/a',
+          yes: true,
+          'include-workspace-root': includeRoot,
+          'strict-allow-scripts': true,
+          'allow-scripts': 'native',
+          userconfig: resolve(home, '.npmrc'),
+          globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+        }),
+        initPackageJson: async () => {
+          templates++
+        },
+      })
+      const manifest = resolve(prefix, 'package.json')
+      const before = await fs.readFile(manifest, 'utf8')
+      await t.rejects(npm.exec('init', []), { code: 'EALLOWSCRIPTS' })
+      t.equal(templates, 0, 'no root or workspace initialization ran')
+      t.equal(await fs.readFile(manifest, 'utf8'), before, 'root manifest is unchanged')
+      await t.rejects(fs.stat(resolve(prefix, 'packages/a')), { code: 'ENOENT' })
+    })
+  }
+})
+
+t.test('workspace init uses a policy created by root initialization', async t => {
+  let policy
+  const FakeArborist = function (opts) {
+    policy = opts.strictAllowScriptsPolicy
+    this.reify = async () => {}
+  }
+  const { npm } = await mockNpm(t, {
+    config: ({ home, globalPrefix }) => ({
+      workspace: 'packages/a',
+      yes: true,
+      'include-workspace-root': true,
+      'strict-allow-scripts': true,
+      userconfig: resolve(home, '.npmrc'),
+      globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+    }),
+    initPackageJson: async path => {
+      const pkg = path === npm.localPrefix
+        ? { name: 'project', version: '1.0.0', allowScripts: { native: true } }
+        : { name: 'a', version: '1.0.0' }
+      await fs.writeFile(resolve(path, 'package.json'), JSON.stringify(pkg))
+    },
+    mocks: {
+      '@npmcli/arborist': FakeArborist,
+      '{LIB}/utils/reify-finish.js': async () => {},
+    },
+  })
+  await npm.exec('init', [])
+  t.strictSame(policy, { native: true })
 })
 
 t.test('classic npm init -y', async t => {

@@ -63,11 +63,28 @@ const getInstallScripts = async (node) => {
   }
 
   const hasExplicitGypGate = !!(collected.preinstall || collected.install)
-  if (
+  let isGyp =
     !hasExplicitGypGate &&
     pkg.gypfile !== false &&
     await isNodeGypPackage(node.path).catch(() => false)
-  ) {
+
+  if (isGyp && pkg.version) {
+    // Only trust binding.gyp on disk when the installed manifest belongs to
+    // this version. A manifest that exists but cannot be read keeps the
+    // detection npm used before it was consulted, so this never fails.
+    let content
+    let missing = false
+    try {
+      ({ content } = await PackageJson.normalize(node.path))
+    } catch (er) {
+      missing = er.code === 'ENOENT' || er.code === 'ENOTDIR'
+    }
+    if (missing || (content && content.version !== pkg.version)) {
+      isGyp = false
+    }
+  }
+
+  if (isGyp) {
     collected.install = 'node-gyp rebuild'
   }
 

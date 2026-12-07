@@ -46,6 +46,9 @@ class IsolatedNode {
     if (options.inBundle) {
       this.inBundle = true
     }
+    if (options.isOwnerWorkspace) {
+      this.isOwnerWorkspace = true
+    }
     if (options.isRegistryDependency) {
       this.isRegistryDependency = true
     }
