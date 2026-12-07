@@ -1027,11 +1027,6 @@ module.exports = cls => class Reifier extends cls {
       return false
     }
 
-    const registryPath = registry.pathname.replace(/\/?$/, '/')
-    if (registryPath === '/' || resolvedURL.pathname.startsWith(registryPath)) {
-      return true
-    }
-
     if (!node.version) {
       return false
     }
