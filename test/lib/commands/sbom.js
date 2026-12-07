@@ -130,6 +130,35 @@ t.test('sbom', async t => {
     t.matchSnapshot(result())
   })
 
+  t.test('cyclonedx distinguishes the root from an installed copy', async t => {
+    const app = { name: 'app', version: '1.0.0', dependencies: { middle: '1.0.0' } }
+    const { result, sbom } = await mockSbom(t, {
+      config: { 'package-lock-only': true, 'sbom-format': 'cyclonedx' },
+      prefixDir: {
+        'package.json': JSON.stringify(app),
+        'package-lock.json': JSON.stringify({
+          name: app.name,
+          version: app.version,
+          lockfileVersion: 3,
+          packages: {
+            '': app,
+            'node_modules/middle': { version: '1.0.0', dependencies: { app: '1.0.0' } },
+            'node_modules/app': app,
+          },
+        }),
+      },
+    })
+    await sbom.exec([])
+    const { metadata, components, dependencies } = JSON.parse(result())
+    t.equal(metadata.component['bom-ref'], 'root:app@1.0.0')
+    t.equal(components.find(c => c.name === 'app')['bom-ref'], 'app@1.0.0')
+    t.same(dependencies.sort((a, b) => a.ref.localeCompare(b.ref)), [
+      { ref: 'app@1.0.0', dependsOn: ['middle@1.0.0'] },
+      { ref: 'middle@1.0.0', dependsOn: ['app@1.0.0'] },
+      { ref: 'root:app@1.0.0', dependsOn: ['middle@1.0.0'] },
+    ])
+  })
+
   t.test('--omit dev', async t => {
     const config = {
       'sbom-format': 'spdx',
