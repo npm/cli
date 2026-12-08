@@ -1063,6 +1063,70 @@ t.test('registry — link target without resolved takes trusted name from link e
   t.end()
 })
 
+const storeLink = (resolved, extra = {}) => ({
+  isRegistryDependency: true,
+  path: resolve('/project/node_modules/canvas'),
+  root: { meta: { get: () => (resolved === null ? {} : { resolved }) } },
+  edgesIn: new Set([{ name: 'canvas', spec: '^1.0.0' }]),
+  ...extra,
+})
+
+const storeTargetWithLinks = (links) => {
+  const path = resolve('/project/node_modules/.store/canvas@1.0.0-hash/node_modules/canvas')
+  const target = node({ name: 'canvas', version: '1.0.0' })
+  target.resolved = null
+  target.isRegistryDependency = false
+  target.isInStore = true
+  target.root = { path: resolve('/project') }
+  target.path = path
+  target.realpath = path
+  target.edgesIn = new Set()
+  target.linksIn = new Set(links)
+  return target
+}
+
+t.test('registry — store target recovers name+version from a Link lockfile entry', t => {
+  const url = 'https://registry.npmjs.org/canvas/-/canvas-1.0.0.tgz'
+  const target = storeTargetWithLinks([storeLink(url)])
+
+  t.strictSame(isScriptAllowed.getTrustedRegistryIdentity(target), { name: 'canvas', version: '1.0.0' })
+  t.equal(isScriptAllowed(target, { 'canvas@1.0.0': true }), true)
+  t.equal(isScriptAllowed(target, { 'canvas@2.0.0': true }), null)
+  t.strictSame(isScriptAllowed.resolvedSourceSpecs(target), [url], 'surfaces the Link registry URL')
+  t.end()
+})
+
+t.test('registry — store target falls back to name-only when a Link entry cannot pin', t => {
+  const missing = storeTargetWithLinks([storeLink(null)])
+  t.strictSame(isScriptAllowed.getTrustedRegistryIdentity(missing), { name: 'canvas', version: null })
+
+  const noRoot = storeTargetWithLinks([{ isRegistryDependency: true, edgesIn: new Set([{ name: 'canvas', spec: '^1.0.0' }]) }])
+  t.strictSame(isScriptAllowed.getTrustedRegistryIdentity(noRoot), { name: 'canvas', version: null })
+
+  const notTgz = storeTargetWithLinks([storeLink('https://registry.npmjs.org/canvas')])
+  t.strictSame(isScriptAllowed.getTrustedRegistryIdentity(notTgz), { name: 'canvas', version: null })
+
+  const disagree = storeTargetWithLinks([
+    storeLink('https://registry.npmjs.org/canvas/-/canvas-1.0.0.tgz'),
+    storeLink('https://registry.npmjs.org/canvas/-/canvas-2.0.0.tgz'),
+  ])
+  t.strictSame(isScriptAllowed.getTrustedRegistryIdentity(disagree), { name: 'canvas', version: null })
+
+  const edgeDisagrees = storeTargetWithLinks([
+    storeLink('https://registry.npmjs.org/canvas/-/canvas-1.0.0.tgz', {
+      edgesIn: new Set([{ name: 'other', spec: '^1.0.0' }]),
+    }),
+  ])
+  t.strictSame(isScriptAllowed.getTrustedRegistryIdentity(edgeDisagrees), { name: 'other', version: null })
+  t.end()
+})
+
+t.test('store target does not surface non-registry Link lockfile URLs', t => {
+  const target = storeTargetWithLinks([storeLink('file:.store/canvas@1.0.0-hash/node_modules/canvas')])
+  t.strictSame(isScriptAllowed.resolvedSourceSpecs(target), [], 'file: Link entry is not surfaced')
+  t.end()
+})
+
 t.test('registry — link target name is refused when an incoming link is not a registry dep', t => {
   // isRegistryNode already refuses the match; getTrustedRegistryIdentity is called directly by the writer and must refuse too.
   const target = node({ name: 'canvas', version: '1.0.0' })
