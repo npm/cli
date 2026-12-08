@@ -1059,7 +1059,7 @@ for (const state of ['missing', 'stale']) {
     }
 
     const { npm, prefix } = await mockNpm(t, {
-      prefixDir: setupLinkedProject(t, { allowScripts }),
+      prefixDir: setupLinkedProject(t, { allowScripts, noResolved: true }),
       config: { 'install-strategy': 'linked' },
     })
 

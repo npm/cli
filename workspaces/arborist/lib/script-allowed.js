@@ -131,6 +131,24 @@ const resolvedSourceSpecs = (node) => {
 
   add(node?.resolved)
 
+  // Store-backed link targets have no `resolved` of their own, but their
+  // incoming Links' lockfile entries record the trusted registry URL. Surface
+  // those (registry URLs only) so versioned keys can be pinned and the
+  // package can be matched correctly (npm/cli#10417). Store `file:` specs
+  // from Links are deliberately NOT surfaced, per #9939.
+  if (isStoreBacked(node) && !node?.resolved &&
+      node?.linksIn && typeof node.linksIn[Symbol.iterator] === 'function') {
+    for (const link of node.linksIn) {
+      const meta = link.root && typeof link.root.meta?.get === 'function'
+        ? link.root.meta.get(link.path)
+        : null
+      const resolved = meta && typeof meta.resolved === 'string' ? meta.resolved : null
+      if (resolved && /^https?:\/\//.test(resolved)) {
+        add(resolved)
+      }
+    }
+  }
+
   if (!node?.resolved && !isStoreBacked(node) &&
       node?.linksIn && typeof node.linksIn[Symbol.iterator] === 'function') {
     let hasIncomingLink = false
@@ -245,6 +263,52 @@ const getTrustedRegistryIdentity = (node) => {
        { name, version } or null; partial objects are not produced. */
     if (parsed && parsed.name && parsed.version) {
       return parsed
+    }
+  }
+  // Store-backed link targets carry no `resolved` of their own and no
+  // edgesIn of their own, but the incoming Links' lockfile entries do
+  // record the registry URL. Recover the trusted name+version from there
+  // so approvals can be pinned instead of falling back to name-only
+  // (npm/cli#10417). Refuse when Links disagree or are non-registry.
+  if (isStoreBacked(node) && node?.linksIn && node.linksIn.size > 0) {
+    let trustedName = null
+    let trustedVersion = null
+    let haveTrusted = false
+    let allOk = true
+    for (const link of node.linksIn) {
+      if (!link.isRegistryDependency) {
+        allOk = false
+        break
+      }
+      const meta = link.root && typeof link.root.meta?.get === 'function'
+        ? link.root.meta.get(link.path)
+        : null
+      const resolved = meta && typeof meta.resolved === 'string' ? meta.resolved : null
+      if (!resolved) {
+        // No registry URL on this Link; cannot pin a version.
+        allOk = false
+        break
+      }
+      const parsed = versionFromTgz('', resolved)
+      if (!parsed || !parsed.name || !parsed.version) {
+        allOk = false
+        break
+      }
+      if (trustedName && (trustedName !== parsed.name || trustedVersion !== parsed.version)) {
+        allOk = false
+        break
+      }
+      trustedName = parsed.name
+      trustedVersion = parsed.version
+      haveTrusted = true
+    }
+    if (allOk && haveTrusted) {
+      const edgeName = nameFromEdges(node)
+      if (edgeName && edgeName !== trustedName) {
+        // disagreement with consumer edges; fall through to name-only
+      } else {
+        return { name: trustedName, version: trustedVersion }
+      }
     }
   }
   const name = nameFromEdges(node)

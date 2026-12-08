@@ -829,6 +829,16 @@ class Shrinkwrap {
       throw new Error('run load() before getting or setting data')
     }
 
+    // Under install-strategy=linked, a Link pointing into `.store` must not
+    // be decorated onto the lockfile's registry entry for its location:
+    // doing so overwrites the trusted registry URL with a `file:` store path,
+    // which later makes the store target undecorated and un-pinnable
+    // (npm/cli#10417). The registry entry already on disk is authoritative.
+    if (node && node.isLink && typeof node.resolved === 'string' &&
+        node.resolved.includes('.store/') && node.resolved.includes('node_modules')) {
+      return
+    }
+
     // will be actually updated on read
     const loc = relpath(this.path, node.path)
     if (node.path === this.path) {
