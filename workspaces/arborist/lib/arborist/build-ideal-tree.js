@@ -494,6 +494,17 @@ module.exports = cls => class IdealTreeBuilder extends cls {
       .then(tree => {
         // search the virtual tree for missing/invalid edges, if any are found add their source to
         // the depsQueue so that we'll fix it later
+        const checkNode = (node) => {
+          for (const edge of node.edgesOut.values()) {
+            const skipPeerOptional = edge.type === 'peerOptional' &&
+              this.options.save === false &&
+              !this.#requestedTreeMutation
+            if (!skipPeerOptional && (!edge.to || !edge.valid)) {
+              this.#depsQueue.push(node)
+              break // no need to continue the loop after the first hit
+            }
+          }
+        }
         depth({
           tree,
           getChildren: (node) => {
@@ -504,18 +515,24 @@ module.exports = cls => class IdealTreeBuilder extends cls {
             return children
           },
           filter: node => node,
-          visit: node => {
-            for (const edge of node.edgesOut.values()) {
-              const skipPeerOptional = edge.type === 'peerOptional' &&
-                this.options.save === false &&
-                !this.#requestedTreeMutation
-              if (!skipPeerOptional && (!edge.to || !edge.valid)) {
-                this.#depsQueue.push(node)
-                break // no need to continue the loop after the first hit
-              }
-            }
-          },
+          visit: checkNode,
         })
+        // The walk above only reaches nodes through resolved edges, so a node
+        // that is only reachable through a missing package is never visited
+        // and its own missing/invalid edges go unnoticed. Check the rest of
+        // the inventory too, skipping links and their targets, which are
+        // resolved on their own.
+        const linkTargets = new Set()
+        for (const node of tree.inventory.values()) {
+          if (node.isLink) {
+            linkTargets.add(node.target)
+          }
+        }
+        for (const node of tree.inventory.values()) {
+          if (!node.isLink && !linkTargets.has(node)) {
+            checkNode(node)
+          }
+        }
         // null the virtual tree, because we're about to hack away at it
         // if you want another one, load another copy.
         this.idealTree = tree
@@ -1874,4 +1891,4 @@ This is a one-time fix-up, please be patient...
 
     return this.reify(options)
   }
-}
+  }
