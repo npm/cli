@@ -771,3 +771,177 @@ t.test('issue-8726: npm ci with optional peerDep causing lockfile version mismat
     'installed the locked fetcher version, not the peer dep version'
   )
 })
+
+t.test('issue-10193: npm ci accepts lockfile that omitted an unpublished optional dep', async t => {
+  // npm install skips a 404 optionalDependency and writes a lock without it;
+  // buildIdealTree still keeps an empty-version placeholder. npm ci must not
+  // treat that placeholder as lockfile drift.
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'test-package',
+        version: '1.0.0',
+        optionalDependencies: {
+          'missing-optional': '^1.0.0',
+        },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'test-package',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'test-package',
+            version: '1.0.0',
+            optionalDependencies: {
+              'missing-optional': '^1.0.0',
+            },
+          },
+        },
+      }),
+    },
+  })
+  // pacote may probe the missing package more than once while building the ideal tree
+  registry.getPackage('missing-optional', { times: 1, code: 404 })
+  await npm.exec('ci', [])
+  t.notOk(
+    fs.existsSync(path.join(npm.prefix, 'node_modules', 'missing-optional')),
+    'unpublished optional dep is not installed'
+  )
+})
+
+// issue-10043: a package (like esbuild) ships its native binary as one optionalDependency per platform.
+// npm resolves every platform package, records each one in the lockfile with its os/cpu, and only downloads the one that matches.
+// The bug appears when the registry cannot resolve the non-matching platform packages (for example a proxy registry that has not cached them).
+const nativePlatforms = {
+  'native-linux-x64': { os: ['linux'], cpu: ['x64'] },
+  'native-darwin-arm64': { os: ['darwin'], cpu: ['arm64'] },
+  'native-win32-x64': { os: ['win32'], cpu: ['x64'] },
+}
+const matchingPlatform = 'native-linux-x64'
+const otherPlatforms = Object.keys(nativePlatforms).filter(name => name !== matchingPlatform)
+
+const loadNativeToolMock = async (t) => {
+  const nativeTool = {
+    name: 'native-tool',
+    version: '1.0.0',
+    optionalDependencies: Object.fromEntries(Object.keys(nativePlatforms).map(name => [name, '1.0.0'])),
+  }
+  const prefixDir = {
+    'native-tool-tarball': { 'package.json': JSON.stringify(nativeTool) },
+    'package.json': JSON.stringify({
+      name: 'test-package',
+      version: '1.0.0',
+      dependencies: { 'native-tool': '1.0.0' },
+    }),
+  }
+  for (const [name, platform] of Object.entries(nativePlatforms)) {
+    prefixDir[`${name}-tarball`] = {
+      'package.json': JSON.stringify({ name, version: '1.0.0', ...platform }),
+    }
+  }
+  const mock = await loadMockNpm(t, {
+    config: { audit: false, fund: false, os: 'linux', cpu: 'x64' },
+    prefixDir,
+  })
+  const { npm, registry } = mock
+  const manifests = {
+    'native-tool': registry.manifest({ name: 'native-tool', packuments: [nativeTool] }),
+  }
+  for (const [name, platform] of Object.entries(nativePlatforms)) {
+    manifests[name] = registry.manifest({ name, packuments: [{ version: '1.0.0', ...platform }] })
+  }
+  const tarballDir = name => path.join(npm.prefix, `${name}-tarball`)
+  // mocks the packument, plus the tarball when the package is expected to be downloaded
+  const mockPackage = (name, { withTarball = false } = {}) => registry.package({
+    manifest: manifests[name],
+    ...(withTarball && { tarballs: { '1.0.0': tarballDir(name) } }),
+  })
+  const mockTarball = name => registry.tarball({
+    manifest: manifests[name].versions['1.0.0'],
+    tarball: tarballDir(name),
+  })
+  const readLock = () => JSON.parse(fs.readFileSync(path.join(npm.prefix, 'package-lock.json'), 'utf8'))
+  const installed = name => fs.existsSync(path.join(npm.prefix, 'node_modules', name, 'package.json'))
+  return { ...mock, mockPackage, mockTarball, readLock, installed }
+}
+
+t.test('issue-10043: platform optional deps are all locked but only the matching one is installed', async t => {
+  const { npm, mockPackage, mockTarball, readLock, installed } =
+    await loadNativeToolMock(t)
+
+  t.test('npm install', async t => {
+    // every platform manifest resolves, but only the matching tarball is fetched
+    await mockPackage('native-tool', { withTarball: true })
+    await mockPackage(matchingPlatform, { withTarball: true })
+    for (const name of otherPlatforms) {
+      await mockPackage(name)
+    }
+    await npm.exec('install', [])
+
+    const { packages } = readLock()
+    for (const [name, platform] of Object.entries(nativePlatforms)) {
+      t.match(packages[`node_modules/${name}`], { version: '1.0.0', optional: true, ...platform },
+        `lockfile records ${name} with its platform`)
+    }
+    t.ok(installed(matchingPlatform), `${matchingPlatform} is installed`)
+    for (const name of otherPlatforms) {
+      t.notOk(installed(name), `${name} is not installed`)
+    }
+  })
+
+  t.test('npm ci', async t => {
+    // the complete lockfile is reused: no manifests are fetched, only the installed tarballs
+    await mockTarball('native-tool')
+    await mockTarball(matchingPlatform)
+    fs.rmSync(path.join(npm.prefix, 'node_modules'), { recursive: true, force: true })
+    await npm.exec('ci', [])
+
+    t.ok(installed(matchingPlatform), `${matchingPlatform} is installed`)
+    for (const name of otherPlatforms) {
+      t.notOk(installed(name), `${name} is not installed`)
+    }
+  })
+})
+
+t.test('issue-10043: npm ci accepts the lockfile npm install wrote when non-matching platform deps are unavailable', async t => {
+  const { npm, registry, mockPackage, mockTarball, readLock, installed } =
+    await loadNativeToolMock(t)
+
+  t.test('npm install', async t => {
+    // the registry serves the matching platform package but 404s the others
+    await mockPackage('native-tool', { withTarball: true })
+    await mockPackage(matchingPlatform, { withTarball: true })
+    for (const name of otherPlatforms) {
+      registry.getPackage(name, { code: 404, times: 2 })
+    }
+    await npm.exec('install', [])
+
+    const { packages } = readLock()
+    t.match(packages[`node_modules/${matchingPlatform}`],
+      { version: '1.0.0', ...nativePlatforms[matchingPlatform] },
+      `lockfile records ${matchingPlatform}`)
+    for (const name of otherPlatforms) {
+      t.notOk(packages[`node_modules/${name}`], `lockfile omits unresolved ${name}`)
+    }
+    t.ok(installed(matchingPlatform), `${matchingPlatform} is installed`)
+  })
+
+  t.test('npm ci', async t => {
+    // the omitted packages are not in the lockfile, so npm ci resolves them again and gets the same 404s
+    for (const name of otherPlatforms) {
+      registry.getPackage(name, { code: 404 })
+    }
+    await mockTarball('native-tool')
+    await mockTarball(matchingPlatform)
+    fs.rmSync(path.join(npm.prefix, 'node_modules'), { recursive: true, force: true })
+    await npm.exec('ci', [])
+
+    t.ok(installed(matchingPlatform), `${matchingPlatform} is installed`)
+    for (const name of otherPlatforms) {
+      t.notOk(installed(name), `${name} is not installed`)
+    }
+  })
+})
