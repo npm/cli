@@ -48,3 +48,20 @@ t.equal(fromPath({
     value: 'foo@2',
   },
 }), '/some/root', 'uses sourceReferences root realpath for overridden edges')
+
+t.equal(fromPath({
+  root: {
+    realpath: '/some/red/herring',
+    sourceReference: {
+      root: {
+        realpath: '/some/root',
+      },
+    },
+  },
+}, {
+  name: 'foo',
+  overrides: {
+    name: 'foo',
+    value: 'foo@2',
+  },
+}), '/some/root', 'uses the real root realpath for overridden edges under a virtual root')

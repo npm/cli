@@ -5,6 +5,7 @@
 
 const { dirname } = require('node:path')
 const npa = require('npm-package-arg')
+const realRoot = require('./real-root.js')
 
 const fromPath = (node, edge) => {
   if (edge && edge.overrides && edge.overrides.name === edge.name && edge.overrides.value) {
@@ -12,10 +13,7 @@ const fromPath = (node, edge) => {
     // happens we want to make sure we get the real root node when overrides
     // are in use. this is to allow things like overriding a dependency with a
     // tarball file that's a relative path from the project root
-    if (node.sourceReference) {
-      return node.sourceReference.root.realpath
-    }
-    return node.root.realpath
+    return realRoot(node).realpath
   }
 
   if (node.resolved) {
