@@ -65,6 +65,7 @@ Subsequent installs will use the strongest supported algorithm to verify downloa
 
 `npm publish --dry-run` skips the upload and can still read package metadata from the registry to check published versions.
 The dry run can fail if the selected registry already has that version.
+It can also fail if the registry has a higher version and npm would implicitly apply the `latest` tag.
 
 `publishConfig.registry` in [`package.json`](/configuring-npm/package-json#publishconfig) can override the configured default registry.
 An explicit `--registry` flag takes precedence over that `publishConfig` setting.
