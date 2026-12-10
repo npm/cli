@@ -83,7 +83,7 @@ t.test('shows package progress by default when progress is enabled', async (t) =
   log.error('', 'before input')
   output.standard('before input')
 
-  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify', { name: 'reify', value: 0, total: 101, done: false })
   process.emit('progress', 'reify:foo:node_modules/foo', { name: 'reify:foo', value: 100, total: 100, done: true })
 
   const end = input.start()
@@ -91,8 +91,9 @@ t.test('shows package progress by default when progress is enabled', async (t) =
   output.standard('during input')
   end()
 
+  process.emit('progress', 'reify', { name: 'reify', value: 1, total: 102, done: false })
   process.emit('progress', 'reify:bar:node_modules/bar', { name: 'reify:bar', value: 100, total: 100, done: true })
-  process.emit('progress', 'reify', { value: 101, total: 101, done: true })
+  process.emit('progress', 'reify', { name: 'reify', value: 102, total: 102, done: true })
 
   log.error('', 'after input')
   output.standard('after input')
@@ -113,6 +114,7 @@ t.test('can show package progress', async (t) => {
   })
 
   process.emit('progress', 'idealTree:foo', { name: 'idealTree:foo', actualValue: 1, actualTotal: 1, done: true })
+  process.emit('progress', 'reify', { name: 'reify', value: 0, total: 102, done: false })
   process.emit('progress', 'reify:very-long-package-name:node_modules/very-long-package-name', {
     name: 'reify:very-long-package-name',
     actualValue: 1,
