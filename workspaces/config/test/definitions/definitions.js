@@ -436,13 +436,6 @@ t.test('progress', t => {
   mockDefs().progress.flatten('progress', { progress: true }, flat)
   t.strictSame(flat, { progress: false })
 
-  setEnv({ tty: true, term: 'notdumb' })
-  mockDefs().progress.flatten('progress', { progress: 'packages' }, flat)
-  t.strictSame(flat, { progress: 'packages' })
-
-  setEnv({ tty: false, term: 'notdumb' })
-  mockDefs().progress.flatten('progress', { progress: 'packages' }, flat)
-  t.strictSame(flat, { progress: false })
 
   // Ensures consistency between default and flatOptions behavior
   t.test('default value consistency', t => {
@@ -486,7 +479,7 @@ t.test('progress', t => {
     setEnv({ tty: true, term: 'xterm' })
     const defsCI = mockDefs({ 'ci-info': { isCI: true, name: 'github-actions' } })
     defsCI.progress.flatten('progress', { progress: true }, flatObj)
-    t.equal(flatObj.progress, 'packages', 'flatten should enable package progress in CI if user explicitly sets true and TTY is available')
+    t.equal(flatObj.progress, true, 'flatten should enable progress in CI if user explicitly sets true and TTY is available')
 
     // Test that non-CI doesn't guarantee flatten success if TTY is bad
     setEnv({ tty: false, term: 'xterm' })

@@ -109,7 +109,7 @@ t.test('shows package progress by default when progress is enabled', async (t) =
 t.test('can show package progress', async (t) => {
   const { outputErrors, display, outputs } = await mockDisplay(t, {
     load: {
-      progress: 'packages',
+      progress: true,
     },
   })
 
@@ -156,7 +156,7 @@ t.test('package progress uses single-line fallback rendering', async (t) => {
   const display = new Display({ stderr, stdout })
   t.teardown(() => display.off())
   await display.load({
-    progress: 'packages',
+    progress: true,
     loglevel: 'notice',
     heading: 'npm',
     stdoutColor: false,

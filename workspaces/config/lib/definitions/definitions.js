@@ -1992,13 +1992,10 @@ const definitions = {
     defaultDescription: `
       \`true\` when not in CI and both stderr and stdout are TTYs and not in a dumb terminal
     `,
-    type: ['packages', Boolean],
+    type: Boolean,
     description: `
       When set to \`true\`, npm will display a progress bar during time
       intensive operations, if \`process.stderr\` and \`process.stdout\` are a TTY.
-
-      Set to \`packages\` to show per-package installation progress during
-      \`npm install\`.
 
       Set to \`false\` to suppress the progress bar.
     `,
@@ -2009,11 +2006,7 @@ const definitions = {
         flatOptions.progress = false
         return
       }
-      if (obj.progress === 'packages' || obj.progress === true) {
-        flatOptions.progress = 'packages'
-      } else {
-        flatOptions.progress = false
-      }
+      flatOptions.progress = !!obj.progress
     },
   }),
   provenance: new Definition('provenance', {
