@@ -436,6 +436,14 @@ t.test('progress', t => {
   mockDefs().progress.flatten('progress', { progress: true }, flat)
   t.strictSame(flat, { progress: false })
 
+  setEnv({ tty: true, term: 'notdumb' })
+  mockDefs().progress.flatten('progress', { progress: 'packages' }, flat)
+  t.strictSame(flat, { progress: 'packages' })
+
+  setEnv({ tty: false, term: 'notdumb' })
+  mockDefs().progress.flatten('progress', { progress: 'packages' }, flat)
+  t.strictSame(flat, { progress: false })
+
   // Ensures consistency between default and flatOptions behavior
   t.test('default value consistency', t => {
     // Test case 1: Both TTYs, normal terminal, not CI

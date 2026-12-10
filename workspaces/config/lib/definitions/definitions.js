@@ -1992,16 +1992,28 @@ const definitions = {
     defaultDescription: `
       \`true\` when not in CI and both stderr and stdout are TTYs and not in a dumb terminal
     `,
-    type: Boolean,
+    type: ['packages', Boolean],
     description: `
       When set to \`true\`, npm will display a progress bar during time
       intensive operations, if \`process.stderr\` and \`process.stdout\` are a TTY.
+
+      Set to \`packages\` to show per-package installation progress during
+      \`npm install\`.
 
       Set to \`false\` to suppress the progress bar.
     `,
     flatten (key, obj, flatOptions) {
       // Only show progress if explicitly enabled AND we have proper TTY environment
-      flatOptions.progress = !!obj.progress && !!process.stderr.isTTY && !!process.stdout.isTTY && process.env.TERM !== 'dumb'
+      const isTTY = !!process.stderr.isTTY && !!process.stdout.isTTY && process.env.TERM !== 'dumb'
+      if (!isTTY) {
+        flatOptions.progress = false
+        return
+      }
+      if (obj.progress === 'packages') {
+        flatOptions.progress = 'packages'
+      } else {
+        flatOptions.progress = !!obj.progress
+      }
     },
   }),
   provenance: new Definition('provenance', {
