@@ -73,30 +73,34 @@ t.test('can buffer output when paused', async t => {
   t.strictSame(outputs, ['Message 1', 'Message 2'])
 })
 
-t.test('can do progress', async (t) => {
+t.test('shows package progress by default when progress is enabled', async (t) => {
   const { log, logs, outputs, outputErrors, output, input } = await mockDisplay(t, {
     load: {
       progress: true,
     },
   })
 
-  // wait for initial timer interval to load
-  await timers.setTimeout(200)
-
   log.error('', 'before input')
   output.standard('before input')
+
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:foo:node_modules/foo', { name: 'reify:foo', value: 100, total: 100, done: true })
 
   const end = input.start()
   log.error('', 'during input')
   output.standard('during input')
   end()
 
-  // wait long enough for all spinner frames to render
-  await timers.setTimeout(800)
+  process.emit('progress', 'reify:bar:node_modules/bar', { name: 'reify:bar', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { value: 101, total: 101, done: true })
+
   log.error('', 'after input')
   output.standard('after input')
 
-  t.strictSame([...new Set(outputErrors)].sort(), ['-', '/', '\\', '|'])
+  const err = outputErrors.join('')
+  t.match(err, '📦 [1/1] foo')
+  t.match(err, '📦 [2/2] bar')
+  t.notMatch(err, /\n📦 \[1\/1\] foo\n/)
   t.strictSame(logs, ['error before input', 'error during input', 'error after input'])
   t.strictSame(outputs, ['before input', 'during input', 'after input'])
 })

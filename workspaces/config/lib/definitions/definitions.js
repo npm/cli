@@ -2009,10 +2009,10 @@ const definitions = {
         flatOptions.progress = false
         return
       }
-      if (obj.progress === 'packages') {
+      if (obj.progress === 'packages' || obj.progress === true) {
         flatOptions.progress = 'packages'
       } else {
-        flatOptions.progress = !!obj.progress
+        flatOptions.progress = false
       }
     },
   }),
