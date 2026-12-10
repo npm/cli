@@ -180,6 +180,62 @@ t.test('package progress uses single-line fallback rendering', async (t) => {
   t.ok(!out.includes('very-long-package-namezod'))
 })
 
+t.test('package progress ignores invalid events and duplicates', async (t) => {
+  const { outputErrors, display } = await mockDisplay(t, { load: { progress: true } })
+
+  process.emit('progress', 123, { done: true })
+  process.emit('progress', 'reify:foo', null)
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', done: false })
+  process.emit('progress', 'idealTree:foo', { name: 'idealTree:foo', done: true })
+  process.emit('progress', 'reify', { value: 0, total: 102, done: false })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { value: 102, total: 102, done: true })
+  // after completion inactive state ignores package updates
+  process.emit('progress', 'reify:bar', { name: 'reify:bar', value: 100, total: 100, done: true })
+
+  const err = outputErrors.join('')
+  t.match(err, '📦 [1/2] foo')
+  t.notMatch(err, 'bar')
+  t.notMatch(err, 'idealTree')
+  display.off()
+})
+
+t.test('package progress reload resets active state and off clears line', async (t) => {
+  const { outputErrors, display } = await mockDisplay(t, { load: { progress: true } })
+
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  // reload while active exercises disable+enable/reset path
+  await display.load({ progress: true, loglevel: 'silly', stderrColor: false, stdoutColor: false, heading: 'npm' })
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:bar', { name: 'reify:bar', value: 100, total: 100, done: true })
+  display.off()
+
+  const err = outputErrors.join('')
+  t.match(err, 'foo')
+  t.match(err, 'bar')
+})
+
+t.test('package progress does not render on non-tty stderr without cursor methods', async (t) => {
+  const { PassThrough } = require('node:stream')
+  const Display = tmock(t, '{LIB}/utils/display')
+  const chunks = []
+  const stderr = new PassThrough()
+  stderr.isTTY = false
+  stderr.write = (c) => { chunks.push(String(c)); return true }
+  const stdout = new PassThrough()
+  stdout.isTTY = true
+  stdout.write = () => true
+  const display = new Display({ stderr, stdout })
+  t.teardown(() => display.off())
+  await display.load({ progress: true, loglevel: 'notice', heading: 'npm', stdoutColor: false, stderrColor: false, unicode: true, timing: false, json: false })
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { value: 101, total: 101, done: true })
+  t.equal(chunks.join(''), '')
+})
+
 t.test('handles log throwing', async (t) => {
   class ThrowInspect {
     #crashes = 0;
