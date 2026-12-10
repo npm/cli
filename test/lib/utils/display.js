@@ -101,6 +101,26 @@ t.test('can do progress', async (t) => {
   t.strictSame(outputs, ['before input', 'during input', 'after input'])
 })
 
+t.test('can show package progress', async (t) => {
+  const { outputErrors } = await mockDisplay(t, {
+    load: {
+      progress: 'packages',
+    },
+  })
+
+  process.emit('progress', 'idealTree:foo', { name: 'idealTree:foo', actualValue: 1, actualTotal: 1, done: true })
+  process.emit('progress', 'reify:foo:node_modules/foo', { name: 'reify:foo', actualValue: 1, actualTotal: 2, done: true })
+  process.emit('progress', 'reify:bar:node_modules/bar', { name: 'reify:bar', actualValue: 2, actualTotal: 2, done: true })
+  // duplicate completion should be ignored
+  process.emit('progress', 'reify:bar:node_modules/bar', { name: 'reify:bar', actualValue: 2, actualTotal: 2, done: true })
+
+  const err = outputErrors.join('')
+  t.match(err, '[1/2] foo\n')
+  t.match(err, '[2/2] bar\n')
+  t.notMatch(err, '[3/')
+  t.notMatch(err, 'idealTree')
+})
+
 t.test('handles log throwing', async (t) => {
   class ThrowInspect {
     #crashes = 0;
