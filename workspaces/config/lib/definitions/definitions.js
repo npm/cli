@@ -2001,7 +2001,12 @@ const definitions = {
     `,
     flatten (key, obj, flatOptions) {
       // Only show progress if explicitly enabled AND we have proper TTY environment
-      flatOptions.progress = !!obj.progress && !!process.stderr.isTTY && !!process.stdout.isTTY && process.env.TERM !== 'dumb'
+      const isTTY = !!process.stderr.isTTY && !!process.stdout.isTTY && process.env.TERM !== 'dumb'
+      if (!isTTY) {
+        flatOptions.progress = false
+        return
+      }
+      flatOptions.progress = !!obj.progress
     },
   }),
   provenance: new Definition('provenance', {

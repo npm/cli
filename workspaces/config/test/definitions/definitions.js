@@ -426,7 +426,7 @@ t.test('progress', t => {
 
   setEnv({ tty: true, term: 'notdumb' })
   mockDefs().progress.flatten('progress', { progress: true }, flat)
-  t.strictSame(flat, { progress: true })
+  t.strictSame(flat, { progress: 'packages' })
 
   setEnv({ tty: false, term: 'notdumb' })
   mockDefs().progress.flatten('progress', { progress: true }, flat)
@@ -435,6 +435,7 @@ t.test('progress', t => {
   setEnv({ tty: true, term: 'dumb' })
   mockDefs().progress.flatten('progress', { progress: true }, flat)
   t.strictSame(flat, { progress: false })
+
 
   // Ensures consistency between default and flatOptions behavior
   t.test('default value consistency', t => {
