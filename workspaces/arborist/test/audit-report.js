@@ -683,7 +683,10 @@ t.test('fixAvailable accounts for every top-level edge', async t => {
           foo.edgesIn.add(edge)
         }
 
-        const report = await AuditReport.load(tree, { registry: 'https://registry.npmjs.org' })
+        const report = await AuditReport.load(tree, {
+          registry: 'https://registry.npmjs.org',
+          cache: resolve(path, 'cache'),
+        })
         const vuln = report.topVulns.get('foo')
         t.ok(vuln, 'foo is a top vuln')
         t.strictSame(vuln.fixAvailable, c.fixAvailable)
@@ -709,13 +712,17 @@ t.test('fixAvailable does not depend on advisory order', async t => {
         manifest: registry.manifest({ name: 'foo', versions: ['1.0.0', '1.1.0', '1.2.0'] }),
       })
 
+      const path = t.testdir()
       const tree = new Node({
-        path: t.testdir(),
+        path,
         pkg: { name: 'root', dependencies: { foo: '<1.2.0' } },
         children: [{ pkg: { name: 'foo', version: '1.0.0' } }],
       })
 
-      const report = await AuditReport.load(tree, { registry: 'https://registry.npmjs.org' })
+      const report = await AuditReport.load(tree, {
+        registry: 'https://registry.npmjs.org',
+        cache: resolve(path, 'cache'),
+      })
       const vuln = report.topVulns.get('foo')
       t.ok(vuln, 'foo is a top vuln')
       t.strictSame(vuln.fixAvailable, { name: 'foo', version: '1.2.0', isSemVerMajor: false })
@@ -749,6 +756,7 @@ t.test('release-age block on one top edge survives a forced fix on another', asy
 
   const report = await AuditReport.load(tree, {
     registry: 'https://registry.npmjs.org',
+    cache: resolve(path, 'cache'),
     before: new Date('2020-01-01'),
   })
   const vuln = report.get('foo')

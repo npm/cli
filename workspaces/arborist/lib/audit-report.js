@@ -171,9 +171,11 @@ class AuditReport extends Map {
             const { from: dep, spec } = edge
             if (dep.isTop) {
               if (!topEdges.has(vuln)) {
-                topEdges.set(vuln, new Set())
+                topEdges.set(vuln, new Map())
               }
-              topEdges.get(vuln).add(edge)
+              // store dep and spec now: a concurrent reify can detach the
+              // live edge while this loop awaits metavuln calculations.
+              topEdges.get(vuln).set(edge, { dep, spec })
             } else {
             // calculate a metavuln, if necessary
               const calc = this.calculator.calculate(dep.packageName, advisory)
@@ -217,7 +219,7 @@ class AuditReport extends Map {
     for (const [vuln, edges] of topEdges) {
       let fixAvailable = true
       let fixBlockedByReleaseAge = false
-      for (const { from: dep, spec } of edges) {
+      for (const { dep, spec } of edges.values()) {
         const fix = this.#fixAvailable(vuln, spec)
         if (fix === true) {
           // An in-range fix exists, but a `min-release-age`/`before`
