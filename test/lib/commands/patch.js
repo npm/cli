@@ -1596,3 +1596,574 @@ t.test('install honors --allow-unused-patches only from the cli', async t => {
     await t.rejects(npm.exec('install', []), { code: 'EPATCHUNUSED' })
   })
 })
+
+// Root project depending on the patchable dep through an npm: alias.
+const ALIAS = 'aliased'
+const aliasPrefix = () => ({
+  'dep-tarball': depTarball,
+  'package.json': JSON.stringify({
+    name: 'root-project', version: '1.0.0', dependencies: { [ALIAS]: `npm:${DEP_NAME}@^${DEP_VERSION}` },
+  }),
+})
+
+t.test('add + commit an npm: alias keys the selector on the alias name', async t => {
+  const { npm, joinedOutput, outputs, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: aliasPrefix(),
+  })
+  await setupDep(npm, registry)
+  await npm.exec('install', [])
+
+  outputs.length = 0
+  await npm.exec('patch', ['add', ALIAS])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the real package')
+  fs.writeFileSync(path.join(editDir, 'index.js'), 'module.exports = "patched"\n')
+  await npm.exec('patch', ['commit', editDir])
+
+  const key = `${ALIAS}@${DEP_VERSION}`
+  const patchFile = path.join(npm.prefix, 'patches', `${key}.patch`)
+  t.same(readJson(path.join(npm.prefix, 'package.json')).patchedDependencies,
+    { [key]: `patches/${key}.patch` }, 'selector uses the alias name')
+  t.notMatch(fs.readFileSync(patchFile, 'utf8'), '.npm-patch-alias.json', 'marker is not part of the patch')
+  t.equal(fs.readFileSync(path.join(npm.prefix, 'node_modules', ALIAS, 'index.js'), 'utf8'),
+    'module.exports = "patched"\n', 'installed alias is patched')
+  t.ok(readJson(path.join(npm.prefix, 'package-lock.json')).packages[`node_modules/${ALIAS}`].patched,
+    'lockfile records the patch on the alias node')
+})
+
+t.test('add: an explicit npm: alias spec extracts the real package without install', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: basePrefix(),
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${ALIAS}@npm:${DEP_NAME}@${DEP_VERSION}`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the real package')
+  t.same(readJson(path.join(editDir, '.npm-patch-alias.json')), { name: ALIAS, source: DEP_NAME },
+    'alias marker written')
+})
+
+t.test('add: a declared but uninstalled alias range resolves against the real package', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: aliasPrefix(),
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${ALIAS}@^1.0.0`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the real package')
+})
+
+t.test('add: an explicit alias that disagrees with the installed package rejects', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ name: DEP_NAME, version: DEP_VERSION }) } },
+    },
+  })
+  await t.rejects(npm.exec('patch', ['add', `${ALIAS}@npm:other@${DEP_VERSION}`]), { code: 'EPATCHALIAS' })
+})
+
+t.test('add: one name installed as two packages at the same version is ambiguous', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      node_modules: {
+        [ALIAS]: { 'package.json': JSON.stringify({ name: ALIAS, version: DEP_VERSION }) },
+        host: {
+          'package.json': JSON.stringify({ name: 'host', version: '1.0.0' }),
+          node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ name: DEP_NAME, version: DEP_VERSION }) } },
+        },
+      },
+    },
+  })
+  await t.rejects(npm.exec('patch', ['add', ALIAS]), { code: 'EPATCHAMBIGUOUS', message: /more than one package/ })
+})
+
+t.test('add: the real name of an installed alias points at the alias', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ name: DEP_NAME, version: DEP_VERSION }) } },
+    },
+  })
+  await t.rejects(npm.exec('patch', ['add', DEP_NAME]),
+    { code: 'EPATCHNOTINSTALLED', message: new RegExp(`installed as "${ALIAS}"`) })
+})
+
+t.test('add: a reused edit dir drops a stale alias marker', async t => {
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      ...basePrefix(),
+      edit: { '.npm-patch-alias.json': JSON.stringify({ name: ALIAS, source: DEP_NAME }) },
+    },
+  })
+  await setupDep(npm, registry)
+  const editDir = path.join(npm.prefix, 'edit')
+  npm.config.set('edit-dir', editDir)
+  await npm.exec('patch', ['add', `${DEP_NAME}@${DEP_VERSION}`])
+  t.notOk(fs.existsSync(path.join(editDir, '.npm-patch-alias.json')), 'stale marker removed')
+})
+
+t.test('commit: an alias marker for another package rejects with EPATCHBADMARKER', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      edit: {
+        'package.json': JSON.stringify({ name: DEP_NAME, version: DEP_VERSION }),
+        '.npm-patch-alias.json': JSON.stringify({ name: ALIAS, source: 'other' }),
+      },
+    },
+  })
+  await t.rejects(npm.exec('patch', ['commit', path.join(npm.prefix, 'edit')]), { code: 'EPATCHBADMARKER' })
+})
+
+t.test('commit: an alias marker naming a path rejects with EPATCHBADMARKER', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      edit: {
+        'package.json': JSON.stringify({ name: DEP_NAME, version: DEP_VERSION }),
+        '.npm-patch-alias.json': JSON.stringify({ name: '../escape', source: DEP_NAME }),
+      },
+    },
+  })
+  await t.rejects(npm.exec('patch', ['commit', path.join(npm.prefix, 'edit')]), { code: 'EPATCHBADMARKER' })
+})
+
+t.test('update rebases an npm: alias patch onto the real package', async t => {
+  const real = 'upd-alias-real'
+  const { npm, joinedOutput, outputs, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: rootWith({ [ALIAS]: `npm:${real}@^1.0.0` }),
+  })
+  await setupVersions(npm, registry, real, { '1.0.0': 'a\nb\nc\n', '2.0.0': 'a\nb\nCC\n' })
+  await npm.exec('install', [])
+  outputs.length = 0
+  await npm.exec('patch', ['add', ALIAS])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  fs.writeFileSync(path.join(editDir, 'index.js'), 'AA\nb\nc\n')
+  await npm.exec('patch', ['commit', editDir])
+
+  npm.config.set('to', '2.0.0')
+  await npm.exec('patch', ['update', ALIAS])
+  t.same(readJson(path.join(npm.prefix, 'package.json')).patchedDependencies,
+    { [`${ALIAS}@2.0.0`]: `patches/${ALIAS}@2.0.0.patch` }, 'alias selector renamed to the new version')
+  t.match(fs.readFileSync(path.join(npm.prefix, 'patches', `${ALIAS}@2.0.0.patch`), 'utf8'), /\+AA/,
+    'rebased patch keeps the edit')
+})
+
+t.test('update conflict on an npm: alias keeps the alias through the resolving commit', async t => {
+  const real = 'upd-alias-conflict'
+  const { npm, joinedOutput, outputs, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: rootWith({ [ALIAS]: `npm:${real}@^1.0.0` }),
+  })
+  await setupVersions(npm, registry, real, { '1.0.0': 'a\nb\nc\n', '2.0.0': 'a\nBB\nc\n' })
+  await npm.exec('install', [])
+  outputs.length = 0
+  await npm.exec('patch', ['add', ALIAS])
+  const addDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  fs.writeFileSync(path.join(addDir, 'index.js'), 'a\nMINE\nc\n')
+  await npm.exec('patch', ['commit', addDir])
+
+  npm.config.set('to', '2.0.0')
+  outputs.length = 0
+  await npm.exec('patch', ['update', ALIAS])
+  const editDir = joinedOutput().match(/Resolve the conflicts in: (.+)/)[1].trim()
+  t.same(readJson(path.join(editDir, '.npm-patch-alias.json')), { name: ALIAS, source: real },
+    'alias marker written for the conflict')
+  fs.writeFileSync(path.join(editDir, 'index.js'), 'a\nMINE\nc\n')
+  await npm.exec('patch', ['commit', editDir])
+  t.same(readJson(path.join(npm.prefix, 'package.json')).patchedDependencies,
+    { [`${ALIAS}@2.0.0`]: `patches/${ALIAS}@2.0.0.patch` }, 'renamed on the alias after the resolving commit')
+})
+
+t.test('update: a name locked as two packages rejects with EPATCHAMBIGUOUS', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        dependencies: { [ALIAS]: `npm:${DEP_NAME}@1.0.0`, host: '1.0.0' },
+        patchedDependencies: { [`${ALIAS}@1.0.0`]: `patches/${ALIAS}@1.0.0.patch` },
+      }),
+      patches: { [`${ALIAS}@1.0.0.patch`]: '' },
+      'package-lock.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'root-project', version: '1.0.0', dependencies: { [ALIAS]: `npm:${DEP_NAME}@1.0.0`, host: '1.0.0' } },
+          [`node_modules/${ALIAS}`]: { name: DEP_NAME, version: '1.0.0' },
+          'node_modules/host': { version: '1.0.0', dependencies: { [ALIAS]: '1.0.0' } },
+          [`node_modules/host/node_modules/${ALIAS}`]: { version: '1.0.0' },
+        },
+      }),
+    },
+  })
+  npm.config.set('to', '2.0.0')
+  await t.rejects(npm.exec('patch', ['update', ALIAS]), { code: 'EPATCHAMBIGUOUS', message: /more than one package/ })
+})
+
+t.test('add: an installed node without a package name falls back to its folder name', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ version: DEP_VERSION }) } },
+    },
+  })
+  await t.rejects(npm.exec('patch', ['add', `${ALIAS}@npm:other@${DEP_VERSION}`]),
+    { code: 'EPATCHALIAS', message: new RegExp(`resolves to "${ALIAS}"`) })
+})
+
+t.test('update: an alias missing from the lockfile rebases the declared package', async t => {
+  const real = 'upd-alias-unlocked'
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        dependencies: { [ALIAS]: `npm:${real}@^2.0.0` },
+        patchedDependencies: { [`${ALIAS}@1.0.0`]: `patches/${ALIAS}@1.0.0.patch` },
+      }),
+      patches: { [`${ALIAS}@1.0.0.patch`]: '--- /dev/null\t\n+++ b/EXTRA.txt\t\n@@ -0,0 +1 @@\n+extra\n' },
+      'package-lock.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: { '': { name: 'root-project', version: '1.0.0', dependencies: { [ALIAS]: `npm:${real}@^2.0.0` } } },
+      }),
+    },
+  })
+  await setupVersions(npm, registry, real, { '1.0.0': 'x\n', '2.0.0': 'x\n' })
+  npm.config.set('to', '2.0.0')
+  await npm.exec('patch', ['update', ALIAS])
+  t.match(fs.readFileSync(path.join(npm.prefix, 'patches', `${ALIAS}@2.0.0.patch`), 'utf8'), /\+extra/,
+    'rebased against the declared alias target')
+})
+
+t.test('add: an uppercase NPM: alias declaration resolves against the real package', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'dep-tarball': depTarball,
+      'package.json': JSON.stringify({
+        name: 'root-project', version: '1.0.0', dependencies: { [ALIAS]: `NPM:${DEP_NAME}@^${DEP_VERSION}` },
+      }),
+    },
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${ALIAS}@^1.0.0`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the real package')
+})
+
+t.test('add: an undeclared installed alias fetches another version from the real package', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'dep-tarball': depTarball,
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0' }),
+      node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ name: DEP_NAME, version: '0.9.0' }) } },
+    },
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${ALIAS}@${DEP_VERSION}`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the real package')
+})
+
+t.test('update: an alias at an unrelated version does not block the rebase', async t => {
+  const name = 'upd-unrelated-alias'
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        dependencies: { [name]: '^1.0.0', host: '1.0.0' },
+        patchedDependencies: { [`${name}@1.0.0`]: `patches/${name}@1.0.0.patch` },
+      }),
+      patches: { [`${name}@1.0.0.patch`]: '--- /dev/null\t\n+++ b/EXTRA.txt\t\n@@ -0,0 +1 @@\n+extra\n' },
+      'package-lock.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'root-project', version: '1.0.0', dependencies: { [name]: '^1.0.0', host: '1.0.0' } },
+          [`node_modules/${name}`]: { version: '1.1.0' },
+          'node_modules/host': { version: '1.0.0', dependencies: { [name]: 'npm:bar@3.0.0' } },
+          [`node_modules/host/node_modules/${name}`]: { name: 'bar', version: '3.0.0' },
+        },
+      }),
+    },
+  })
+  await setupVersions(npm, registry, name, { '1.0.0': 'x\n', '1.1.0': 'x\n' })
+  npm.config.set('to', '1.1.0')
+  await npm.exec('patch', ['update', name])
+  t.match(fs.readFileSync(path.join(npm.prefix, 'patches', `${name}@1.1.0.patch`), 'utf8'), /\+extra/,
+    'rebased against the real package')
+})
+
+t.test('update: unlocked base and target versions rebase the package locked at another version', async t => {
+  const real = 'upd-alias-other-version'
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        patchedDependencies: { [`${ALIAS}@1.0.0`]: `patches/${ALIAS}@1.0.0.patch` },
+      }),
+      patches: { [`${ALIAS}@1.0.0.patch`]: '--- /dev/null\t\n+++ b/EXTRA.txt\t\n@@ -0,0 +1 @@\n+extra\n' },
+      'package-lock.json': JSON.stringify({
+        name: 'root-project',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'root-project', version: '1.0.0' },
+          [`node_modules/${ALIAS}`]: { name: real, version: '1.5.0' },
+        },
+      }),
+    },
+  })
+  await setupVersions(npm, registry, real, { '1.0.0': 'x\n', '2.0.0': 'x\n' })
+  npm.config.set('to', '2.0.0')
+  await npm.exec('patch', ['update', ALIAS])
+  t.match(fs.readFileSync(path.join(npm.prefix, 'patches', `${ALIAS}@2.0.0.patch`), 'utf8'), /\+extra/,
+    'rebased against the locked alias target')
+})
+
+t.test('add: a bare npm: spec without an alias name patches the real package', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: basePrefix(),
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `npm:${DEP_NAME}@${DEP_VERSION}`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the real package')
+  t.notOk(fs.existsSync(path.join(editDir, '.npm-patch-alias.json')), 'no alias marker')
+})
+
+t.test('add: the real name of a linked alias points at the alias', async t => {
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false, 'install-strategy': 'linked' },
+    strictRegistryNock: false,
+    prefixDir: aliasPrefix(),
+  })
+  await setupDep(npm, registry)
+  await npm.exec('install', [])
+  await t.rejects(npm.exec('patch', ['add', DEP_NAME]),
+    { code: 'EPATCHNOTINSTALLED', message: new RegExp(`installed as "${ALIAS}"`) })
+})
+
+t.test('add: a declaration that matches the range wins over another installed package', async t => {
+  const prefixDir = {
+    'dep-tarball': depTarball,
+    'package.json': JSON.stringify({
+      name: 'root-project', version: '1.0.0', dependencies: { [ALIAS]: `npm:${DEP_NAME}@^${DEP_VERSION}` },
+    }),
+    node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ name: 'other', version: '0.5.0' }) } },
+  }
+  for (const spec of [`${ALIAS}@^1.0.0`, `${ALIAS}@npm:${DEP_NAME}@^1.0.0`]) {
+    t.test(spec, async t => {
+      const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+        config: { 'ignore-scripts': true, audit: false },
+        strictRegistryNock: false,
+        prefixDir,
+      })
+      await setupDep(npm, registry)
+      await npm.exec('patch', ['add', spec])
+      const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+      t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracts the declared package')
+    })
+  }
+})
+
+t.test('add: an explicit source that conflicts with a matching declaration rejects', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: rootWith({ [ALIAS]: 'npm:other@1.0.0' }),
+  })
+  await t.rejects(npm.exec('patch', ['add', `${ALIAS}@npm:${DEP_NAME}@1.0.0`]),
+    { code: 'EPATCHALIAS', message: /resolves to "other"/ })
+})
+
+t.test('add: a plain peer range is not a source of its own', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'dep-tarball': depTarball,
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0', dependencies: { host: '1.0.0' } }),
+      node_modules: {
+        [ALIAS]: { 'package.json': JSON.stringify({ name: DEP_NAME, version: '0.9.0' }) },
+        host: { 'package.json': JSON.stringify({ name: 'host', version: '1.0.0', peerDependencies: { [ALIAS]: '*' } }) },
+      },
+    },
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${ALIAS}@${DEP_VERSION}`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the aliased package')
+})
+
+t.test('add: a declaration for another version does not make the name ambiguous', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'dep-tarball': depTarball,
+      'package.json': JSON.stringify({
+        name: 'root-project', version: '1.0.0', dependencies: { [DEP_NAME]: '^1.0.0', host: '1.0.0' },
+      }),
+      node_modules: {
+        host: {
+          'package.json': JSON.stringify({
+            name: 'host', version: '1.0.0', dependencies: { [DEP_NAME]: 'npm:other@3.0.0' },
+          }),
+        },
+      },
+    },
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${DEP_NAME}@${DEP_VERSION}`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the package itself')
+})
+
+// A project whose `aliased@1.0.0` patch adds EXTRA.txt, with a custom manifest and lockfile.
+const aliasUpdatePrefix = ({ manifest = {}, packages, nodeModules }) => ({
+  'package.json': JSON.stringify({
+    name: 'root-project',
+    version: '1.0.0',
+    ...manifest,
+    patchedDependencies: { [`${ALIAS}@1.0.0`]: `patches/${ALIAS}@1.0.0.patch` },
+  }),
+  patches: { [`${ALIAS}@1.0.0.patch`]: '--- /dev/null\t\n+++ b/EXTRA.txt\t\n@@ -0,0 +1 @@\n+extra\n' },
+  ...(packages && {
+    'package-lock.json': JSON.stringify({
+      name: 'root-project',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: { '': { name: 'root-project', version: '1.0.0', ...manifest }, ...packages },
+    }),
+  }),
+  ...(nodeModules && { node_modules: nodeModules }),
+})
+
+const updateAlias = async (t, real, prefixDir) => {
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir,
+  })
+  await setupVersions(npm, registry, real, { '1.0.0': 'x\n', '2.0.0': 'x\n' })
+  npm.config.set('to', '2.0.0')
+  await npm.exec('patch', ['update', ALIAS])
+  t.match(fs.readFileSync(path.join(npm.prefix, 'patches', `${ALIAS}@2.0.0.patch`), 'utf8'), /\+extra/,
+    `rebased against ${real}`)
+}
+
+t.test('update: an alias retargeted to another package rejects the cross-package rebase', async t => {
+  const { npm } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    prefixDir: aliasUpdatePrefix({
+      manifest: { dependencies: { [ALIAS]: 'npm:new-real@^2.0.0' } },
+      packages: { [`node_modules/${ALIAS}`]: { name: 'old-real', version: '1.0.0' } },
+    }),
+  })
+  npm.config.set('to', '2.0.0')
+  await t.rejects(npm.exec('patch', ['update', ALIAS]),
+    { code: 'EPATCHAMBIGUOUS', message: /"old-real", "new-real"/ })
+})
+
+t.test('update: an optional alias declaration overrides a plain dependency', async t => {
+  await updateAlias(t, 'upd-alias-optional', aliasUpdatePrefix({
+    manifest: {
+      dependencies: { [ALIAS]: '^1.0.0' },
+      optionalDependencies: { [ALIAS]: 'npm:upd-alias-optional@^2.0.0' },
+    },
+    packages: {},
+  }))
+})
+
+t.test('update: without a lockfile a transitive alias resolves from node_modules', async t => {
+  const real = 'upd-alias-nolock'
+  await updateAlias(t, real, aliasUpdatePrefix({
+    manifest: { dependencies: { host: '1.0.0' } },
+    nodeModules: {
+      host: {
+        'package.json': JSON.stringify({ name: 'host', version: '1.0.0', dependencies: { [ALIAS]: `npm:${real}@^1.0.0` } }),
+        node_modules: { [ALIAS]: { 'package.json': JSON.stringify({ name: real, version: '1.0.0' }) } },
+      },
+    },
+  }))
+})
+
+t.test('update: an unlocked transitive alias resolves from the locked dependency edges', async t => {
+  const real = 'upd-alias-transitive'
+  await updateAlias(t, real, aliasUpdatePrefix({
+    manifest: { dependencies: { host: '1.0.0' } },
+    packages: { 'node_modules/host': { version: '1.0.0', dependencies: { [ALIAS]: `npm:${real}@^2.0.0` } } },
+  }))
+})
+
+t.test('update: a locked file: link of the same name is not a source', async t => {
+  await updateAlias(t, ALIAS, aliasUpdatePrefix({
+    manifest: { dependencies: { [ALIAS]: 'file:local' } },
+    packages: {
+      [`node_modules/${ALIAS}`]: { resolved: 'local', link: true },
+      local: { name: ALIAS, version: '1.5.0' },
+    },
+  }))
+})
+
+t.test('add: an unparsable dependency spec is not a source', async t => {
+  const { npm, joinedOutput, registry } = await loadMockNpm(t, {
+    config: { 'ignore-scripts': true, audit: false },
+    strictRegistryNock: false,
+    prefixDir: {
+      'dep-tarball': depTarball,
+      'package.json': JSON.stringify({ name: 'root-project', version: '1.0.0', dependencies: { host: '1.0.0' } }),
+      node_modules: {
+        [ALIAS]: { 'package.json': JSON.stringify({ name: DEP_NAME, version: '0.9.0' }) },
+        host: { 'package.json': JSON.stringify({ name: 'host', version: '1.0.0', dependencies: { [ALIAS]: 'npm:' } }) },
+      },
+    },
+  })
+  await setupDep(npm, registry)
+  await npm.exec('patch', ['add', `${ALIAS}@${DEP_VERSION}`])
+  const editDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.equal(readJson(path.join(editDir, 'package.json')).name, DEP_NAME, 'extracted the aliased package')
+})
