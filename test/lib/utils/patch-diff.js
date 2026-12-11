@@ -166,7 +166,11 @@ t.test('changed binary files are rejected with EPATCHBINARY', async t => {
   })
   await t.rejects(
     diffDirs(resolve(dir, 'orig'), resolve(dir, 'edit')),
-    { code: 'EPATCHBINARY', files: ['add.wasm', 'latin1.txt', 'mod.bin'] }
+    {
+      code: 'EPATCHBINARY',
+      files: ['add.wasm', 'latin1.txt', 'mod.bin'],
+      message: /NUL byte or invalid UTF-8/,
+    }
   )
 })
 
