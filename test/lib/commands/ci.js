@@ -771,3 +771,128 @@ t.test('issue-8726: npm ci with optional peerDep causing lockfile version mismat
     'installed the locked fetcher version, not the peer dep version'
   )
 })
+
+t.test('issue-10193: npm ci accepts lockfile that omitted an unpublished optional dep', async t => {
+  // npm install skips a 404 optionalDependency and writes a lock without it;
+  // buildIdealTree still keeps an empty-version placeholder. npm ci must not
+  // treat that placeholder as lockfile drift.
+  const { npm, registry } = await loadMockNpm(t, {
+    config: { audit: false },
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'test-package',
+        version: '1.0.0',
+        optionalDependencies: {
+          'missing-optional': '^1.0.0',
+        },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'test-package',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'test-package',
+            version: '1.0.0',
+            optionalDependencies: {
+              'missing-optional': '^1.0.0',
+            },
+          },
+        },
+      }),
+    },
+  })
+  // pacote may probe the missing package more than once while building the ideal tree
+  registry.getPackage('missing-optional', { times: 1, code: 404 })
+  await npm.exec('ci', [])
+  t.notOk(
+    fs.existsSync(path.join(npm.prefix, 'node_modules', 'missing-optional')),
+    'unpublished optional dep is not installed'
+  )
+})
+
+const nativePlatforms = {
+  'native-linux-x64': { os: ['linux'], cpu: ['x64'] },
+  'native-darwin-arm64': { os: ['darwin'], cpu: ['arm64'] },
+  'native-win32-x64': { os: ['win32'], cpu: ['x64'] },
+}
+const nativePackages = {
+  'native-tool@1.0.0': {
+    optionalDependencies: Object.fromEntries(
+      Object.keys(nativePlatforms).map(name => [name, '1.0.0'])
+    ),
+  },
+  ...Object.fromEntries(
+    Object.entries(nativePlatforms).map(([name, platform]) => [`${name}@1.0.0`, platform])
+  ),
+}
+
+t.test('platform optional deps are locked but only the matching package is installed', async t => {
+  const { npm, registry, lockfile, installed } = await loadMockNpm(t, {
+    config: { audit: false, fund: false },
+    platform: { os: 'linux', cpu: 'x64' },
+    project: { dependencies: { 'native-tool': '1.0.0' } },
+    packages: nativePackages,
+  })
+
+  await npm.exec('install', [])
+  for (const [name, platform] of Object.entries(nativePlatforms)) {
+    t.match(lockfile(name), { version: '1.0.0', optional: true, ...platform },
+      `lockfile records ${name} for its platform`)
+  }
+  t.ok(installed('native-linux-x64'), 'installs the matching package')
+  t.notOk(installed('native-darwin-arm64'), 'skips the non-matching macOS package')
+  t.notOk(installed('native-win32-x64'), 'skips the non-matching Windows package')
+  t.same(registry.downloaded().sort(), [
+    'native-linux-x64@1.0.0',
+    'native-tool@1.0.0',
+  ], 'downloads only the project package and matching platform package')
+
+  await npm.exec('ci', [])
+  t.ok(installed('native-linux-x64'), 'ci installs the matching package')
+  t.notOk(installed('native-darwin-arm64'), 'ci skips the macOS package')
+  t.notOk(installed('native-win32-x64'), 'ci skips the Windows package')
+  t.same(registry.downloaded().sort(), [
+    'native-linux-x64@1.0.0',
+    'native-linux-x64@1.0.0',
+    'native-tool@1.0.0',
+    'native-tool@1.0.0',
+  ], 'ci downloads only the project package and matching platform package')
+})
+
+t.test('npm ci accepts a lockfile that omits unavailable platform optional deps', async t => {
+  const { npm, registry, lockfile, installed } = await loadMockNpm(t, {
+    config: { audit: false, fund: false },
+    platform: { os: 'linux', cpu: 'x64' },
+    project: { dependencies: { 'native-tool': '1.0.0' } },
+    packages: {
+      ...nativePackages,
+      'native-darwin-arm64@1.0.0': 404,
+      'native-win32-x64@1.0.0': 404,
+    },
+  })
+
+  await npm.exec('install', [])
+  t.ok(lockfile('native-linux-x64'), 'locks the available matching package')
+  t.notOk(lockfile('native-darwin-arm64'), 'omits the unavailable macOS package')
+  t.notOk(lockfile('native-win32-x64'), 'omits the unavailable Windows package')
+  t.ok(installed('native-linux-x64'), 'installs the matching package')
+  t.ok(registry.requested('native-darwin-arm64'), 'looks up the unavailable macOS package')
+  t.ok(registry.requested('native-win32-x64'), 'looks up the unavailable Windows package')
+  t.same(registry.downloaded().sort(), [
+    'native-linux-x64@1.0.0',
+    'native-tool@1.0.0',
+  ], 'downloads only the project package and matching platform package')
+
+  await npm.exec('ci', [])
+  t.ok(installed('native-linux-x64'), 'ci accepts the generated lockfile')
+  t.notOk(installed('native-darwin-arm64'), 'does not install the macOS package')
+  t.notOk(installed('native-win32-x64'), 'does not install the Windows package')
+  t.same(registry.downloaded().sort(), [
+    'native-linux-x64@1.0.0',
+    'native-linux-x64@1.0.0',
+    'native-tool@1.0.0',
+    'native-tool@1.0.0',
+  ], 'ci installs only the project package and matching platform package')
+})
