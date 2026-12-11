@@ -3,6 +3,7 @@ const PackageJson = require('@npmcli/package-json')
 const npa = require('npm-package-arg')
 const packageContents = require('@npmcli/installed-package-contents')
 const pacote = require('pacote')
+const { pickRegistry } = require('npm-registry-fetch')
 const promiseAllRejectLate = require('promise-all-reject-late')
 const runScript = require('@npmcli/run-script')
 const { callLimit: promiseCallLimit } = require('promise-call-limit')
@@ -29,6 +30,9 @@ const relpath = require('../relpath.js')
 const { applyPatchToDir, patchIntegrity } = require('../patch.js')
 const { readFile } = require('node:fs/promises')
 const retirePath = require('../retire-path.js')
+const { getRegistryPackageName } = require('../registry-package-name.js')
+const { getRegistryTarball } = require('../registry-tarball.js')
+const ssri = require('ssri')
 const treeCheck = require('../tree-check.js')
 const Shrinkwrap = require('../shrinkwrap.js')
 const { defaultLockfileVersion } = Shrinkwrap
@@ -727,6 +731,11 @@ module.exports = cls => class Reifier extends cls {
     await this.#validateNodeModules(nm)
 
     if (!node.isLink) {
+      const isRoot = node.isRootDependency || [...node.edgesIn].some(e =>
+        e.valid && (e.from?.isProjectRoot || e.from?.isWorkspace)
+      )
+      const allowRemote = this.options.allowRemote ?? 'all'
+      const remoteAllowed = allowRemote === 'all' || (allowRemote !== 'none' && isRoot)
       // in normal cases, node.resolved should *always* be set by now.
       // however, it is possible when a lockfile is damaged, or very old,
       // or in some other race condition bugs in npm v6, that a previously
@@ -736,10 +745,16 @@ module.exports = cls => class Reifier extends cls {
       // entirely, since we can't possibly reify it.
       let res = null
       let resolved = node.resolved
+      let registryTarballExemption = false
       if (node.resolved) {
         resolved = registryResolved(node.resolved, this.options)
         if (resolved) {
-          res = `${node.name}@${resolved}`
+          const registryPackageName = getRegistryPackageName(node)
+          registryTarballExemption = isRegistryResolvedTarball(node, this.options) ||
+            (!remoteAllowed && !!registryPackageName &&
+              await this.#isRegistryResolvedTarball(node, registryPackageName))
+          const packageName = registryPackageName || node.name
+          res = `${packageName}@${resolved}`
         }
       } else if (node.package.name && node.version) {
         res = `${node.package.name}@${node.version}`
@@ -775,14 +790,10 @@ module.exports = cls => class Reifier extends cls {
         // A node counts as "root" for allow-* enforcement if it satisfies at least one valid dependency edge declared by the project root or a workspace.
         // node.parent is unsafe here: after hoisting, transitive packages can have the project root as their tree parent.
         // In the linked strategy the store node has no edgesIn, so isolated-reifier precomputes isRootDependency from the source node's edges.
-        _isRoot: node.isRootDependency || [...node.edgesIn].some(e =>
-          e.valid && (e.from?.isProjectRoot || e.from?.isWorkspace)
-        ),
+        _isRoot: isRoot,
         // pacote's npa re-parses our `name@URL` spec as type=remote, so allowRemote would mis-fire on registry tarballs.
-        // Override only when we can prove the URL is registry-mediated; see isRegistryResolvedTarball.
-        // Do not let pacote replace the checked URL again.
-        ...(isRegistryResolvedTarball(node, this.options)
-          ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
+        // Override only when we can prove the URL is registry-mediated; see #isRegistryResolvedTarball.
+        ...(registryTarballExemption ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
       })
       // store nodes don't use Node class so node.package doesn't get updated
       if (node.isInStore) {
@@ -981,6 +992,9 @@ module.exports = cls => class Reifier extends cls {
       if (combined.has(child.path) || !existsSync(child.path)) {
         continue
       }
+      if (child.isInStore && !child.isLink && !existsSync(resolve(child.path, 'package.json'))) {
+        continue
+      }
       // Skip store links whose ideal realpath doesn't exist on disk yet — the store hash changed and the symlink needs recreating via ADD.
       if (child.isLink && child.resolved?.startsWith('file:.store/') && !existsSync(child.realpath)) {
         continue
@@ -995,6 +1009,7 @@ module.exports = cls => class Reifier extends cls {
       } else {
         entry = new IsolatedNode(child)
       }
+      entry.integrity = child.integrity
       if (child.isLink && combined.has(child.realpath)) {
         entry.target = combined.get(child.realpath)
       }
@@ -1032,6 +1047,92 @@ module.exports = cls => class Reifier extends cls {
   // The caller only invokes this once both paths exist, so realpathSync won't throw.
   #linkTargetMismatch (child) {
     return realpathSync(child.path) !== realpathSync(child.realpath)
+  }
+
+  // When extracting a registry-resolved package, the spec we hand to pacote is name@URL.
+  // pacote re-parses that with npa and gets spec.type === 'remote', so without an override the allow-remote gate would fire on every registry tarball (both =none and =root mis-fire).
+  // Returns true only when we are confident this is a registry-mediated install.
+  async #isRegistryResolvedTarball (node, packageName) {
+    // The caller only invokes this with a resolved URL and a trusted package
+    // name, but linked nodes retain an independent registry provenance flag.
+    if (!node.isRegistryDependency) {
+      return false
+    }
+
+    let resolvedURL
+    let registry
+    try {
+      // Match the effective fetch URL, not the raw lockfile value.
+      // registryResolved applies replace-registry-host before comparing URLs.
+      resolvedURL = new URL(registryResolved(node.resolved, this.options))
+      registry = new URL(pickRegistry(npa(packageName), this.options))
+    } catch {
+      return false
+    }
+
+    if (resolvedURL.origin !== registry.origin) {
+      return false
+    }
+
+    if (!node.version) {
+      return false
+    }
+
+    // Some registries advertise tarballs from a sibling path on the same
+    // origin. Verify those URLs against registry metadata rather than
+    // widening the configured registry path boundary.
+    try {
+      const evidence = await getRegistryTarball(this, packageName, node.version)
+      if (!evidence) {
+        return false
+      }
+      const advertisedURL = new URL(registryResolved(evidence.tarball, this.options))
+      advertisedURL.hash = ''
+      resolvedURL.hash = ''
+      if (advertisedURL.href !== resolvedURL.href) {
+        return false
+      }
+      if (evidence.integrity) {
+        let integrity = evidence.integrity
+        const lockedIntegrity = ssri.parse(node.integrity)
+        const verifiedIntegrity = ssri.parse(evidence.integrity)
+        const lockedAlgorithm = lockedIntegrity?.pickAlgorithm()
+        const verifiedAlgorithm = verifiedIntegrity.pickAlgorithm()
+        const sameAlgorithm = lockedAlgorithm === verifiedAlgorithm
+        const commonDigests = sameAlgorithm
+          ? lockedIntegrity[lockedAlgorithm].filter(hash =>
+            verifiedIntegrity[verifiedAlgorithm].some(other => other.digest === hash.digest))
+          : []
+        if (node.integrity &&
+            (!lockedIntegrity || (sameAlgorithm && !commonDigests.length))) {
+          throw Object.assign(new Error('Locked integrity does not match verified registry integrity'), {
+            code: 'EINTEGRITY',
+          })
+        }
+        if (lockedIntegrity && sameAlgorithm) {
+          integrity = commonDigests.map(hash => hash.toString()).join(' ')
+        } else if (lockedIntegrity) {
+          // Bind extraction to the bytes checked against both strongest
+          // algorithms, not other alternatives in either integrity set.
+          const checkedIntegrity = await pacote.tarball.stream(`${packageName}@${resolvedURL.href}`,
+            stream => ssri.fromStream(stream, {
+              integrity: lockedIntegrity,
+              algorithms: [lockedAlgorithm, verifiedAlgorithm],
+            }), {
+              ...this.options,
+              integrity: evidence.integrity,
+              allowRemote: 'all',
+              replaceRegistryHost: 'never',
+            })
+          integrity = checkedIntegrity.toString()
+        }
+        node.integrity = integrity
+      }
+      return true
+    } catch (error) {
+      log.verbose('reify', 'unable to verify registry tarball metadata', error)
+      return false
+    }
   }
 
   // bundles are *sort of* like shrinkwraps, in that the branch is defined

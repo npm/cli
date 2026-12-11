@@ -116,6 +116,16 @@ t.test('does not exempt same-origin tarballs outside the registry path', t => {
   t.end()
 })
 
+t.test('does not exempt a package with no resolved tarball', t => {
+  const node = registryNode(undefined)
+  t.ok(node.root.edgesOut.get(node.name).valid, 'the registry declaration is valid')
+  t.equal(isRegistryResolvedTarball(node, {
+    registry: 'https://registry.example.com/npm',
+    replaceRegistryHost: 'never',
+  }), false, 'a registry declaration alone cannot exempt a missing URL')
+  t.end()
+})
+
 t.test('full-URL replacement matches the port as well as the hostname', t => {
   const options = {
     registry: 'https://mirror.example.com/npm/a',
