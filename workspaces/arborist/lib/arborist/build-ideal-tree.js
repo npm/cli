@@ -1627,6 +1627,17 @@ This is a one-time fix-up, please be patient...
         continue
       }
 
+      // Keep a failed target owned by this scope or already used as a peer
+      // by the source. An ordinary dependency can still nest a compatible
+      // provider below a failed target inherited from an ancestor.
+      const source = node.parent.sourceReference
+      const existing = source.resolve(edge.name)
+      const sourceEdge = source.edgesOut.get(edge.name)
+      if (this.#loadFailures.has(existing) &&
+          (existing.parent === source || sourceEdge?.peer && sourceEdge.to === existing)) {
+        continue
+      }
+
       const parentEdge = node.parent.edgesOut.get(edge.name)
       const { isProjectRoot, isWorkspace } = node.parent.sourceReference
       const isMine = isProjectRoot || isWorkspace
