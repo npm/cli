@@ -533,6 +533,83 @@ t.test('complete build does not exempt remote tarballs', async t => {
   }))
 })
 
+t.test('complete build extracts git deps with scripts off unless allowScripts allows them', async t => {
+  const name = 'bundledgit'
+  const gitResolved = `git+ssh://git@github.com/foo/bundledgit.git#${'a'.repeat(40)}`
+  const registryResolved = `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`
+
+  const extractOptions = async (resolved, opts = {}, depName = name) => {
+    const path = t.testdir({
+      'package.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        dependencies: { [depName]: '1.0.0' },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'root',
+            version: '1.0.0',
+            dependencies: { [depName]: '1.0.0' },
+          },
+          [`node_modules/${depName}`]: {
+            version: '1.0.0',
+            resolved,
+            dependencies: { bundled: '1.0.0' },
+            bundleDependencies: ['bundled'],
+          },
+        },
+      }),
+    })
+
+    const extract = pacote.extract
+    t.teardown(() => {
+      pacote.extract = extract
+    })
+    let seen
+    pacote.extract = (uri, dir, options) => {
+      seen = options
+      pacote.extract = extract
+      fs.mkdirSync(resolve(dir, 'node_modules/bundled'), { recursive: true })
+      fs.writeFileSync(resolve(dir, 'package.json'), JSON.stringify({
+        name: depName,
+        version: '1.0.0',
+        dependencies: { bundled: '1.0.0' },
+        bundleDependencies: ['bundled'],
+      }))
+      fs.writeFileSync(resolve(dir, 'node_modules/bundled/package.json'), JSON.stringify({
+        name: 'bundled',
+        version: '1.0.0',
+      }))
+    }
+
+    await buildIdeal(path, { complete: true, allowGit: 'all', ...opts })
+    t.ok(seen, 'cracked open the bundle')
+    return seen
+  }
+
+  t.equal((await extractOptions(gitResolved)).ignoreScripts, true,
+    'git dep not in allowScripts is extracted with scripts off')
+  t.not((await extractOptions(gitResolved, {
+    allowScripts: { [gitResolved]: true },
+  })).ignoreScripts, true, 'git dep allowed by allowScripts keeps scripts on')
+  t.not((await extractOptions(gitResolved, {
+    dangerouslyAllowAllScripts: true,
+  })).ignoreScripts, true, 'dangerouslyAllowAllScripts keeps scripts on')
+  t.equal((await extractOptions(gitResolved, {
+    allowScripts: { [gitResolved]: true },
+    ignoreScripts: true,
+  })).ignoreScripts, true, '--ignore-scripts is still honored')
+  t.not((await extractOptions(registryResolved)).ignoreScripts, true,
+    'registry deps are unaffected')
+  t.equal((await extractOptions(gitResolved, {}, 'bundledgit.tgz')).ignoreScripts, true,
+    'git dep whose name ends in .tgz is still extracted with scripts off')
+})
+
 t.test('complete builds preserve source and registry policy boundaries', async t => {
   const privateRegistry = {
     registry: 'https://default.example.com/',
