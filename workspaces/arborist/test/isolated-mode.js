@@ -2885,6 +2885,72 @@ tap.test('omit peer dependencies with linked strategy', async t => {
   t.notOk(rootNmEntries.includes('react'), 'root does not have peer dep react')
 })
 
+tap.test('store keys are computed once per node and stay stable', async t => {
+  // a and b share c, c depends on d, and the workspace also depends on c.
+  // Without a per-node cache, getKey rehashes the c and d subtrees for every edge that reaches them.
+  const tgz = name => `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`
+  const dir = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { a: '1.0.0', b: '1.0.0' },
+      workspaces: ['packages/ws'],
+    }),
+    packages: {
+      ws: {
+        'package.json': JSON.stringify({ name: 'ws', version: '1.0.0', dependencies: { c: '1.0.0' } }),
+      },
+    },
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', workspaces: ['packages/ws'], dependencies: { a: '1.0.0', b: '1.0.0' } },
+        'node_modules/a': { version: '1.0.0', resolved: tgz('a'), dependencies: { c: '1.0.0' } },
+        'node_modules/b': { version: '1.0.0', resolved: tgz('b'), dependencies: { c: '1.0.0' } },
+        'node_modules/c': { version: '1.0.0', resolved: tgz('c'), dependencies: { d: '1.0.0' } },
+        'node_modules/d': { version: '1.0.0', resolved: tgz('d') },
+        'node_modules/ws': { resolved: 'packages/ws', link: true },
+        'packages/ws': { name: 'ws', version: '1.0.0', dependencies: { c: '1.0.0' } },
+      },
+    }),
+  })
+
+  const crypto = require('node:crypto')
+  const { createHash } = crypto
+  let shakeCalls = 0
+  crypto.createHash = (algorithm, ...args) => {
+    if (algorithm === 'shake256') {
+      shakeCalls++
+    }
+    return createHash(algorithm, ...args)
+  }
+  t.teardown(() => {
+    crypto.createHash = createHash
+  })
+
+  const arb = new Arborist({ path: dir, installStrategy: 'linked', packageLockOnly: true })
+  await arb.buildIdealTree()
+  shakeCalls = 0
+  const tree = await arb.createIsolatedTree()
+
+  const storeKeys = [...tree.children.values()]
+    .filter(node => node.isInStore)
+    .map(node => node.location.split(path.sep)[2])
+    .sort()
+  t.strictSame(storeKeys, [
+    'a@1.0.0-YPAJcugvWwsNRK0dK39sSA',
+    'b@1.0.0--Qq8BVpP3XK7MHJ6ASGjOA',
+    'c@1.0.0-pO52uPEqTs_hoOTj--PkKQ',
+    'd@1.0.0-gnigwf9HnvigpEW7BWpCpg',
+  ], 'store keys are unchanged')
+
+  // one hash each for a, b, c, d, the project root and the workspace
+  t.equal(shakeCalls, 6, 'each node is hashed once')
+})
+
 /*
  * TO TEST:
  *   --------------------------------------

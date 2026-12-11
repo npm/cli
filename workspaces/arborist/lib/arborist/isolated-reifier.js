@@ -6,8 +6,20 @@ const { IsolatedNode, IsolatedLink } = require('../isolated-classes.js')
 const nameFromFolder = require('@npmcli/name-from-folder')
 const { carryRegistryPackageNames } = require('../registry-package-name.js')
 
+// proxy nodes are fully built by makeIdealGraph() before any key is computed and are never mutated afterwards, so a key can be reused for the same node object
+const getKeyCache = new WeakMap()
+
 // generate short hash key based on the dependency tree starting at this node
 const getKey = (startNode) => {
+  let key = getKeyCache.get(startNode)
+  if (key === undefined) {
+    key = computeKey(startNode)
+    getKeyCache.set(startNode, key)
+  }
+  return key
+}
+
+const computeKey = (startNode) => {
   const deps = []
   const branch = []
   depth({
