@@ -115,11 +115,17 @@ const getInstallScripts = async (node) => {
       collected.prepare = diskScripts.prepare
     }
 
-    // Still nothing. The package isn't on disk yet (e.g. `npm ci` before
-    // reify) or its package.json is unreadable. Emit a sentinel so the
-    // advisory and the strict-allow-scripts preflight still surface that
-    // install scripts are present.
-    if (Object.keys(collected).length === 0) {
+    // Still nothing. If the installed package.json belongs to this version,
+    // it is what Builder#addToBuildSet reads to decide what to run, and it
+    // lists no install script, so there is nothing to review. This happens
+    // when the registry reports an install script that the tarball doesn't
+    // ship, as with fsevents@2.3.3. Otherwise the package isn't on disk yet
+    // (e.g. `npm ci` before reify), its package.json is unreadable, or it
+    // belongs to another version: emit a sentinel so the advisory and the
+    // strict-allow-scripts preflight still surface that install scripts are
+    // present.
+    const installedThisVersion = !!pkg.version && content.version === pkg.version
+    if (Object.keys(collected).length === 0 && !installedThisVersion) {
       collected.install = '(install scripts present)'
     }
   }

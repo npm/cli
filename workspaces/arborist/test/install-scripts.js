@@ -345,8 +345,8 @@ t.test('lockfile-only non-registry node hydrates prepare from disk', async t => 
 t.test('hydrated prepare is ignored for registry deps', async t => {
   // Hydration reuses the same registry/non-registry boundary as the
   // in-memory path: a registry dep whose on-disk package.json only has a
-  // `prepare` script falls through to the sentinel, since `prepare` never
-  // runs for registry installs.
+  // `prepare` script has nothing to review, since `prepare` never runs for
+  // registry installs.
   const getInstallScripts = mockGetInstallScripts(t)
   const path = t.testdir({
     'package.json': JSON.stringify({
@@ -362,16 +362,16 @@ t.test('hydrated prepare is ignored for registry deps', async t => {
     hasInstallScript: true,
     package: { name: 'pkg', version: '1.0.0' },
   }
-  t.strictSame(
-    await getInstallScripts(lockfileNode),
-    { install: '(install scripts present)' }
-  )
+  t.strictSame(await getInstallScripts(lockfileNode), {})
 })
 
-t.test('falls back to sentinel when on-disk package.json has no install scripts', async t => {
-  // The lockfile flagged install scripts but the on-disk package.json has
-  // none we recognise (e.g. only lifecycle scripts like `test`). Keep the
-  // sentinel so the advisory still surfaces that something was flagged.
+t.test('no sentinel when the installed package.json of this version has no install scripts', async t => {
+  // The lockfile flagged install scripts, but the installed package.json for
+  // this version has none we recognise (e.g. only lifecycle scripts like
+  // `test`), and it is what the build reads to decide what to run. Registry
+  // metadata can report an install script the tarball doesn't ship:
+  // fsevents@2.3.3 has `hasInstallScript: true` but no install script and no
+  // binding.gyp.
   const getInstallScripts = mockGetInstallScripts(t)
   const path = t.testdir({
     'package.json': JSON.stringify({
@@ -386,6 +386,45 @@ t.test('falls back to sentinel when on-disk package.json has no install scripts'
     isRegistryDependency: true,
     hasInstallScript: true,
     package: { name: 'pkg', version: '1.0.0' },
+  }
+  t.strictSame(await getInstallScripts(lockfileNode), {})
+})
+
+t.test('keeps the sentinel when the installed package.json is another version', async t => {
+  // Before reify, the folder can still hold the previous version, which
+  // cannot tell whether the new version has install scripts.
+  const getInstallScripts = mockGetInstallScripts(t)
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'pkg',
+      version: '0.9.0',
+      scripts: { test: 'tap' },
+    }),
+  })
+  const lockfileNode = {
+    resolved: 'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz',
+    path,
+    isRegistryDependency: true,
+    hasInstallScript: true,
+    package: { name: 'pkg', version: '1.0.0' },
+  }
+  t.strictSame(
+    await getInstallScripts(lockfileNode),
+    { install: '(install scripts present)' }
+  )
+})
+
+t.test('keeps the sentinel when no version identifies the installed package.json', async t => {
+  const getInstallScripts = mockGetInstallScripts(t)
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'pkg', scripts: { test: 'tap' } }),
+  })
+  const lockfileNode = {
+    resolved: 'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz',
+    path,
+    isRegistryDependency: true,
+    hasInstallScript: true,
+    package: { name: 'pkg' },
   }
   t.strictSame(
     await getInstallScripts(lockfileNode),
