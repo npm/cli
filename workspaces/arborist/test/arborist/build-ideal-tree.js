@@ -5632,6 +5632,157 @@ t.test('allow-directory=root soft-skips a transitive optional directory dependen
   t.equal(optChild.inert, true, 'blocked optional transitive is marked inert (will not be reified)')
 })
 
+t.test('allow-directory=none blocks a directory dependency that came from the lockfile', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      dependencies: { 'dir-dep': 'file:./dir-dep' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root-pkg',
+          version: '1.0.0',
+          dependencies: { 'dir-dep': 'file:./dir-dep' },
+        },
+        'dir-dep': { name: 'dir-dep', version: '1.0.0' },
+        'node_modules/dir-dep': { resolved: 'dir-dep', link: true },
+      },
+    }),
+    'dir-dep': {
+      'package.json': JSON.stringify({ name: 'dir-dep', version: '1.0.0' }),
+    },
+  })
+  await t.rejects(
+    buildIdeal(path, { allowDirectory: 'none' }),
+    { code: 'EALLOWDIRECTORY' },
+    'a Link adopted from the lockfile is gated like a freshly resolved one'
+  )
+})
+
+t.test('allow-directory=root still permits a lockfile Link declared by the root', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      dependencies: { 'dir-dep': 'file:./dir-dep' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root-pkg',
+          version: '1.0.0',
+          dependencies: { 'dir-dep': 'file:./dir-dep' },
+        },
+        'dir-dep': { name: 'dir-dep', version: '1.0.0' },
+        'node_modules/dir-dep': { resolved: 'dir-dep', link: true },
+      },
+    }),
+    'dir-dep': {
+      'package.json': JSON.stringify({ name: 'dir-dep', version: '1.0.0' }),
+    },
+  })
+  const tree = await buildIdeal(path, { allowDirectory: 'root' })
+  t.equal(tree.children.get('dir-dep').isLink, true, 'dir-dep is still a Link node')
+})
+
+t.test('allow-directory=none soft-skips an optional lockfile Link', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      optionalDependencies: { 'dir-dep': 'file:./dir-dep' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root-pkg',
+          version: '1.0.0',
+          optionalDependencies: { 'dir-dep': 'file:./dir-dep' },
+        },
+        'dir-dep': { name: 'dir-dep', version: '1.0.0' },
+        'node_modules/dir-dep': { resolved: 'dir-dep', link: true },
+      },
+    }),
+    'dir-dep': {
+      'package.json': JSON.stringify({ name: 'dir-dep', version: '1.0.0' }),
+    },
+  })
+  const tree = await buildIdeal(path, { allowDirectory: 'none' })
+  t.equal(tree.children.get('dir-dep').inert, true, 'blocked optional Link is marked inert')
+})
+
+t.test('allow-directory=none ignores a lockfile Link that satisfies a registry spec', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      dependencies: { 'linked-dep': '^1.0.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root-pkg',
+          version: '1.0.0',
+          dependencies: { 'linked-dep': '^1.0.0' },
+        },
+        'linked-dep': { name: 'linked-dep', version: '1.0.0' },
+        'node_modules/linked-dep': { resolved: 'linked-dep', link: true },
+      },
+    }),
+    'linked-dep': {
+      'package.json': JSON.stringify({ name: 'linked-dep', version: '1.0.0' }),
+    },
+  })
+  const tree = await buildIdeal(path, { allowDirectory: 'none' })
+  t.equal(tree.children.get('linked-dep').isLink, true, 'an `npm link` style registry edge is not a directory dep')
+})
+
+t.test('allow-directory=none leaves workspace links alone', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      workspaces: ['packages/*'],
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root-pkg',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root-pkg', version: '1.0.0', workspaces: ['packages/*'] },
+        'node_modules/ws-a': { resolved: 'packages/ws-a', link: true },
+        'packages/ws-a': { name: 'ws-a', version: '1.0.0' },
+      },
+    }),
+    packages: {
+      'ws-a': {
+        'package.json': JSON.stringify({ name: 'ws-a', version: '1.0.0' }),
+      },
+    },
+  })
+  const tree = await buildIdeal(path, { allowDirectory: 'none' })
+  t.equal(tree.children.get('ws-a').isLink, true, 'the workspace link survives')
+})
+
 t.test('incomplete manifest from proxy registry prunes optional dep (#9342)', async t => {
   // When a proxy/upstream registry returns an
   // incomplete manifest for a platform-specific optional dep it hasn't
