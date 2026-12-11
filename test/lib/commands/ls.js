@@ -885,6 +885,74 @@ t.test('ls', async t => {
     )
   })
 
+  t.test('--long with missing deps', async t => {
+    const { result, ls } = await mockLs(t, {
+      config: {
+        long: true,
+      },
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'test-npm-ls',
+          version: '1.0.0',
+          dependencies: {
+            foo: '^1.0.0',
+            dog: '^1.0.0',
+            chai: '^1.0.0',
+            ipsum: '^1.0.0',
+          },
+        }),
+        ...simpleNmFixture,
+      },
+    })
+
+    await t.rejects(ls.exec([]), { code: 'ELSPROBLEMS' },
+      'should log missing dep as error')
+
+    // missing nodes have no package manifest, so they have no description
+    // to print, but the rest of the tree should still be rendered
+    // (this used to throw a TypeError reading the description property)
+    t.match(cleanCwd(result()), 'UNMET DEPENDENCY ipsum@^1.0.0',
+      'should print missing dep item in human output')
+    t.matchSnapshot(cleanCwd(result()), 'should output tree containing missing dep info')
+  })
+
+  t.test('--long with missing optional deps', async t => {
+    const { result, ls } = await mockLs(t, {
+      config: {
+        long: true,
+      },
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'test-npm-ls',
+          version: '1.0.0',
+          dependencies: {
+            foo: '^1.0.0',
+          },
+        }),
+        node_modules: {
+          foo: {
+            'package.json': JSON.stringify({
+              name: 'foo',
+              version: '1.0.0',
+              description: 'a foo dep',
+              optionalDependencies: {
+                lorem: '^1.0.0',
+              },
+            }),
+          },
+        },
+      },
+    })
+
+    // a missing optional dep is not a problem, so this resolves
+    // (this used to throw a TypeError reading the description property)
+    await ls.exec([])
+
+    t.match(cleanCwd(result()), 'UNMET OPTIONAL DEPENDENCY lorem@^1.0.0',
+      'should print missing optional dep item in human output')
+    t.matchSnapshot(cleanCwd(result()), 'should output tree containing missing optional dep info')
+  })
+
   t.test('json read problems', async t => {
     const { result, ls } = await mockLs(t, {
       config: {},
