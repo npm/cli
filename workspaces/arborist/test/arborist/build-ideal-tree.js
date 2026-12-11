@@ -5512,8 +5512,12 @@ t.test('unresolvable dep with multiple peer dependents reports the load failure 
 })
 
 t.test('nests a required peer set below a failed optional ancestor', async t => {
-  for (const options of [{}, { strictPeerDeps: true }, { force: true }]) {
-    await t.test(JSON.stringify(options), async t => {
+  const cases = [{}, { strictPeerDeps: true }, { force: true }].flatMap(options => [
+    { options, dependencies: { a: '1.0.0' } },
+    { options, dependencies: { a: '1.0.0', x: '1.0.0' } },
+  ])
+  for (const { options, dependencies } of cases) {
+    await t.test(JSON.stringify({ options, dependencies }), async t => {
       const registry = createRegistry(t, false)
       const manifest = registry.manifest({ name: 'x', versions: ['1.0.0'] })
       registry.nock.get('/x').reply(200, manifest).persist()
@@ -5526,7 +5530,7 @@ t.test('nests a required peer set below a failed optional ancestor', async t => 
       await registry.package({
         manifest: registry.manifest({
           name: 'z-wrapper',
-          packuments: [{ version: '1.0.0', dependencies: { a: '1.0.0' } }],
+          packuments: [{ version: '1.0.0', dependencies }],
         }),
       })
       const path = t.testdir({
@@ -5541,6 +5545,9 @@ t.test('nests a required peer set below a failed optional ancestor', async t => 
       t.equal(nestedPeer.version, '1.0.0')
       t.notOk(nestedPeer.inert)
       t.equal(wrapper.children.get('a').edgesOut.get('x').to, nestedPeer)
+      if (dependencies.x) {
+        t.equal(wrapper.edgesOut.get('x').to, nestedPeer)
+      }
       t.ok(tree.children.get('x').inert)
     })
   }

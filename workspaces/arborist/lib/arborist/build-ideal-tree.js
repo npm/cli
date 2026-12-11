@@ -1616,14 +1616,14 @@ This is a one-time fix-up, please be patient...
         continue
       }
 
-      // Keep a failed target if it occupies this scope or is already used by
-      // the peer set's source. Replacing it can make its original dependency
-      // load again indefinitely. An otherwise unrelated ancestor doesn't
-      // prevent a complete peer set from nesting below it.
+      // Keep a failed target owned by this scope or already used as a peer
+      // by the source. An ordinary dependency can still nest a compatible
+      // provider below a failed target inherited from an ancestor.
       const source = node.parent.sourceReference
       const existing = source.resolve(edge.name)
+      const sourceEdge = source.edgesOut.get(edge.name)
       if (this.#loadFailures.has(existing) &&
-          (existing.parent === source || source.edgesOut.get(edge.name)?.to === existing)) {
+          (existing.parent === source || sourceEdge?.peer && sourceEdge.to === existing)) {
         continue
       }
 
