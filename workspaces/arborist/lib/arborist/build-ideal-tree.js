@@ -1048,7 +1048,7 @@ This is a one-time fix-up, please be patient...
         const resolved = registryResolved(node.resolved, this.options)
         // A git dependency's `prepare` runs inside pacote while it packs the clone.
         // Apply the allowScripts gate here too, because this runs before rebuild.
-        const gitScriptsBlocked = npa(`${node.name}@${resolved}`).type === 'git' &&
+        const gitScriptsBlocked = npa(resolved).type === 'git' &&
           !this.options.dangerouslyAllowAllScripts &&
           !node.isWorkspace &&
           isScriptAllowed(node.target, this.options.allowScripts) !== true

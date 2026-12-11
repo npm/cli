@@ -538,12 +538,12 @@ t.test('complete build extracts git deps with scripts off unless allowScripts al
   const gitResolved = `git+ssh://git@github.com/foo/bundledgit.git#${'a'.repeat(40)}`
   const registryResolved = `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`
 
-  const extractOptions = async (resolved, opts = {}) => {
+  const extractOptions = async (resolved, opts = {}, depName = name) => {
     const path = t.testdir({
       'package.json': JSON.stringify({
         name: 'root',
         version: '1.0.0',
-        dependencies: { [name]: '1.0.0' },
+        dependencies: { [depName]: '1.0.0' },
       }),
       'package-lock.json': JSON.stringify({
         name: 'root',
@@ -554,9 +554,9 @@ t.test('complete build extracts git deps with scripts off unless allowScripts al
           '': {
             name: 'root',
             version: '1.0.0',
-            dependencies: { [name]: '1.0.0' },
+            dependencies: { [depName]: '1.0.0' },
           },
-          [`node_modules/${name}`]: {
+          [`node_modules/${depName}`]: {
             version: '1.0.0',
             resolved,
             dependencies: { bundled: '1.0.0' },
@@ -576,7 +576,7 @@ t.test('complete build extracts git deps with scripts off unless allowScripts al
       pacote.extract = extract
       fs.mkdirSync(resolve(dir, 'node_modules/bundled'), { recursive: true })
       fs.writeFileSync(resolve(dir, 'package.json'), JSON.stringify({
-        name,
+        name: depName,
         version: '1.0.0',
         dependencies: { bundled: '1.0.0' },
         bundleDependencies: ['bundled'],
@@ -606,6 +606,8 @@ t.test('complete build extracts git deps with scripts off unless allowScripts al
   })).ignoreScripts, true, '--ignore-scripts is still honored')
   t.not((await extractOptions(registryResolved)).ignoreScripts, true,
     'registry deps are unaffected')
+  t.equal((await extractOptions(gitResolved, {}, 'bundledgit.tgz')).ignoreScripts, true,
+    'git dep whose name ends in .tgz is still extracted with scripts off')
 })
 
 t.test('complete builds preserve source and registry policy boundaries', async t => {
