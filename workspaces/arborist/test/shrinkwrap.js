@@ -153,7 +153,9 @@ t.test('loading in empty dir gets empty lockfile', async t => {
     packages: {},
   })
   t.equal(sw.loadedFromDisk, false)
-  // update with an empty node, set name to node name, not package name
+  // update with an empty node, no package name declared, so the
+  // lockfile gets no top-level name (the directory name must not
+  // leak in, see npm/cli#8008)
   const root = new Node({
     path: emptyFixture,
     realpath: emptyFixture,
@@ -165,10 +167,57 @@ t.test('loading in empty dir gets empty lockfile', async t => {
   root.extraneous = false
   sw.add(root)
   t.strictSame(sw.commit(), {
-    name: 'empty',
     lockfileVersion: 3,
     requires: true,
     packages: {},
+  })
+})
+
+t.test('nameless root with a package.json does not get a name in the lockfile', async t => {
+  // https://github.com/npm/cli/issues/8008
+  const sw = await Shrinkwrap.load({ path: emptyFixture })
+  const root = new Node({
+    pkg: {},
+    path: emptyFixture,
+    realpath: emptyFixture,
+  })
+  root.peer = false
+  root.dev = false
+  root.devOptional = false
+  root.optional = false
+  root.extraneous = false
+  sw.add(root)
+  t.strictSame(sw.commit(), {
+    lockfileVersion: 3,
+    requires: true,
+    packages: {},
+  })
+})
+
+t.test('named root still gets its declared name in the lockfile', async t => {
+  const sw = await Shrinkwrap.load({ path: emptyFixture })
+  const root = new Node({
+    pkg: { name: 'my-proj', version: '1.2.3' },
+    path: emptyFixture,
+    realpath: emptyFixture,
+  })
+  root.peer = false
+  root.dev = false
+  root.devOptional = false
+  root.optional = false
+  root.extraneous = false
+  sw.add(root)
+  t.strictSame(sw.commit(), {
+    name: 'my-proj',
+    version: '1.2.3',
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      '': {
+        name: 'my-proj',
+        version: '1.2.3',
+      },
+    },
   })
 })
 
