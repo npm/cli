@@ -214,7 +214,7 @@
     "dependencies": "node scripts/bundle-and-gitignore-deps.js && node scripts/dependency-graph.js",
     "dumpconf": "env | grep npm | sort | uniq",
     "licenses": "npx licensee --production --errors-only",
-    "test": "tap",
+    "test": "node scripts/test.js",
     "test:nocolor": "CI=true tap -Rclassic",
     "test-all": "node . run test --workspaces --include-workspace-root --if-present",
     "snap": "tap",

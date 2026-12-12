@@ -1,4 +1,9 @@
 {
+  {{#if isRoot}}
+  "scripts": {
+    "test": "node scripts/test.js"
+  },
+  {{/if}}
   "engines": {
     "node":
       {{! Set the CLI and private workspaces to the same version }}

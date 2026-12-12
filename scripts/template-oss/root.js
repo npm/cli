@@ -26,6 +26,7 @@ module.exports = {
       '.github/workflows/ci.yml': 'ci-yml.hbs',
       '.github/workflows/create-node-pr.yml': 'create-node-pr-yml.hbs',
       '.github/workflows/node-integration.yml': 'node-integration-yml.hbs',
+      '.github/workflows/release.yml': { parser: require('./release-workflow.js') },
       ...releasePleaseConfig,
     },
   },

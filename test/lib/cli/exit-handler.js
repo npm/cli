@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const { join, resolve } = require('node:path')
 const EventEmitter = require('node:events')
 const { Writable } = require('node:stream')
+const { format } = require('node:util')
 const os = require('node:os')
 const t = require('tap')
 const fsMiniPass = require('fs-minipass')
@@ -102,7 +103,7 @@ const mockExitHandler = async (t, {
       ...(typeof config === 'function' ? config(dirs) : config),
     }),
     globals: {
-      'console.error': (err) => errors.push(err),
+      'console.error': (...args) => errors.push(format(...args)),
     },
   })
 
@@ -524,7 +525,7 @@ t.test('npm.config not ready', async (t) => {
   await exitHandler()
 
   t.equal(process.exitCode, 1)
-  t.equal(errors().length, 1)
+  t.equal(errors().length, 1, 'one console error', { errors: errors() })
 
   t.match(errors(), [
     /Exit prior to config file resolving/,
