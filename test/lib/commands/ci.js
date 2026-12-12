@@ -415,6 +415,27 @@ t.test('should throw error when ideal inventory mismatches virtual', async t => 
   t.equal(fs.existsSync(nmTestFile), true, 'does not remove node_modules')
 })
 
+t.test('should throw when package.json no longer declares a locked optional dependency', async t => {
+  const { npm } = await loadMockNpm(t, {
+    prefixDir: {
+      abbrev: abbrev,
+      'package.json': JSON.stringify({ ...packageJson, dependencies: {} }),
+      'package-lock.json': JSON.stringify({
+        ...packageLock,
+        packages: {
+          ...packageLock.packages,
+          '': { ...packageLock.packages[''], dependencies: {}, optionalDependencies: { abbrev: '^1.0.0' } },
+          'node_modules/abbrev': { ...packageLock.packages['node_modules/abbrev'], optional: true },
+        },
+      }),
+    },
+  })
+  await t.rejects(
+    npm.exec('ci', []),
+    { code: 'EUSAGE', message: /lock file records abbrev in optionalDependencies but package.json does not declare it/ }
+  )
+})
+
 t.test('ci rejects a node-gyp script discovered after extraction', async t => {
   tspawk(t)
   const lifecycleRuns = []
