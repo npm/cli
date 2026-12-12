@@ -168,6 +168,50 @@ t.test('runs in workspace path', async t => {
   t.ok(exists.isFile(), 'bin ran, creating file inside workspace')
 })
 
+t.test('runs in cwd when inside a workspace subdirectory', async t => {
+  const registry = new MockRegistry({
+    tap: t,
+    registry: 'https://registry.npmjs.org/',
+  })
+
+  const manifest = registry.manifest({ name: '@npmcli/npx-test' })
+  manifest.versions['1.0.0'].bin = { 'npx-test': 'index.js' }
+
+  const { npm } = await loadMockNpm(t, {
+    config: {
+      audit: false,
+      yes: true,
+    },
+    prefixDir: {
+      'npm-exec-test': {
+        'package.json': JSON.stringify(manifest),
+        'index.js': `#!/usr/bin/env node
+  require('fs').writeFileSync('npm-exec-test-success', '')`,
+      },
+      'package.json': JSON.stringify({
+        name: '@npmcli/npx-workspace-test',
+        workspaces: ['workspace-a'],
+      }),
+      'workspace-a': {
+        'package.json': JSON.stringify({
+          name: 'workspace-a',
+        }),
+        src: {},
+      },
+    },
+    chdir: ({ prefix }) => path.join(prefix, 'workspace-a', 'src'),
+  })
+
+  await registry.package({ manifest,
+    tarballs: {
+      '1.0.0': path.join(npm.prefix, 'npm-exec-test'),
+    },
+  })
+  await npm.exec('exec', ['@npmcli/npx-test'])
+  const exists = await fs.stat(path.join(npm.prefix, 'workspace-a', 'src', 'npm-exec-test-success'))
+  t.ok(exists.isFile(), 'bin ran in the current directory')
+})
+
 t.test('finds workspace bin first', async t => {
   const { npm } = await loadMockNpm(t, {
     config: {
