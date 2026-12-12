@@ -27,6 +27,7 @@
 // cover, and separation of concerns can be maintained.
 
 const { resolve } = require('node:path')
+const { realpathSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { depth } = require('treeverse')
 const mapWorkspaces = require('@npmcli/map-workspaces')
@@ -135,6 +136,16 @@ class Arborist extends Base {
     this.cache = resolve(this.options.cache)
     this.diff = null
     this.path = resolve(this.options.path)
+    if (process.platform === 'win32') {
+      try {
+        const real = realpathSync.native(this.path)
+        if (real.toLowerCase() === this.path.toLowerCase()) {
+          this.path = real
+        }
+      } catch {
+        // leave missing or inaccessible paths for load or reify to handle
+      }
+    }
     this.scriptsRun = new Set()
     timeEnd()
   }

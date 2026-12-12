@@ -226,6 +226,30 @@ t.test('workspaces', t => {
   t.end()
 })
 
+t.test('workspace links match a case-mismatched Windows root', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const root = t.testdir({
+    CaseProject: {
+      'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+      packages: {
+        a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) },
+        b: { 'package.json': JSON.stringify({ name: 'b', version: '1.0.0' }) },
+      },
+      node_modules: {
+        a: t.fixture('symlink', '../packages/a'),
+        b: t.fixture('symlink', '../packages/b'),
+      },
+    },
+  })
+  const path = fs.realpathSync.native(resolve(root, 'CaseProject'))
+  const tree = await loadActual(path.toUpperCase(), { forceActual: true })
+  t.equal(tree.path, fs.realpathSync.native(path), 'uses the on-disk case')
+  t.equal(tree.workspaces.size, 2, 'finds both workspaces')
+  t.ok(tree.children.get('a').target, 'a links to its workspace')
+  t.ok(tree.children.get('b').target, 'b links to its workspace')
+})
+
 t.test('load workspace targets, even if links not present', async t => {
   const path = t.testdir({
     'package.json': JSON.stringify({
