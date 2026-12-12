@@ -141,6 +141,14 @@ const mockExitHandler = async (t, {
   }
 }
 
+t.test('report permission errors for the configured cafile', async t => {
+  const path = resolve('test-ca.pem')
+  const error = Object.assign(new Error('read failed'), { code: 'EPERM', syscall: 'open', path })
+  const { exitHandler, errors } = await mockExitHandler(t, { config: { cafile: path }, error })
+  t.not(await exitHandler(), 0)
+  t.match(errors().join('\n'), /Cannot read configured cafile \(EPERM\)/)
+})
+
 // Create errors with properties to be used in tests
 const err = (message = '', options = {}, noStack = false) => {
   const e = Object.assign(
