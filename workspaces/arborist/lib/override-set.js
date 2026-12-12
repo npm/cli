@@ -83,6 +83,18 @@ class OverrideSet {
   }
 
   getEdgeRule (edge) {
+    // A rule for the install name takes precedence over the alias target.
+    return this.#matchEdge(edge) || this.getAliasRule(edge) || this
+  }
+
+  getAliasRule (edge) {
+    const rawSpec = edge.rawSpec ?? edge.spec
+    if (!edge.from?.isProjectRoot && /^npm:/i.test(rawSpec)) {
+      return this.#matchEdge(npa.resolve(edge.name, rawSpec).subSpec)
+    }
+  }
+
+  #matchEdge (edge) {
     for (const rule of this.ruleset.values()) {
       if (rule.name !== edge.name) {
         continue
@@ -121,8 +133,7 @@ class OverrideSet {
       // just accept the override
       return rule
     }
-
-    return this
+    return null
   }
 
   getNodeRule (node) {
