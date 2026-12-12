@@ -10,7 +10,7 @@ if (!args.length) {
   if (!files.length) {
     throw new Error('No root test files found')
   }
-  console.log(`Discovered ${files.length} root test files`)
+  process.stdout.write(`Discovered ${files.length} root test files\n`)
   args.push(...files)
 }
 
@@ -22,6 +22,6 @@ if (error) {
   throw error
 }
 if (signal) {
-  console.error(`TAP terminated by ${signal}`)
+  process.stderr.write(`TAP terminated by ${signal}\n`)
 }
 process.exitCode = status ?? 1
