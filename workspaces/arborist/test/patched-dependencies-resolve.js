@@ -1,6 +1,7 @@
 // Exercises resolvePatchedDependencies, which is not exported, so it must be driven through Arborist.
 // We build a real ideal tree against a t.testdir fixture and assert that node.patched is set on matches and that the documented error codes throw.
 const t = require('tap')
+const { resolve } = require('node:path')
 const Arborist = require('../lib/arborist')
 
 // a trivial but valid unified diff used as the on-disk patch contents
@@ -428,4 +429,147 @@ t.test('EPATCHUNSAFE when the patch path escapes the project', async t => {
   })
 
   await t.rejects(buildIdeal(path), { code: 'EPATCHUNSAFE' })
+})
+
+t.test('EPATCHUNSAFE when the patch path is a symlink escaping the project', async t => {
+  const base = t.testdir({
+    'outside.patch': PATCH,
+    'outside-dir': { 'dep.patch': PATCH },
+    proj: {
+      patches: {
+        'escape.patch': t.fixture('symlink', '../../outside.patch'),
+      },
+      'escape-dir': t.fixture('symlink', '../outside-dir'),
+      'package.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        dependencies: { dep: '^1.0.0' },
+        patchedDependencies: { 'dep@1.0.0': 'patches/escape.patch' },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'root', version: '1.0.0', dependencies: { dep: '^1.0.0' } },
+          'node_modules/dep': lockEntry('dep', '1.0.0'),
+        },
+      }),
+      node_modules: {
+        dep: { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+      },
+    },
+    projDir: {
+      'escape-dir': t.fixture('symlink', '../outside-dir'),
+      'package.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        dependencies: { dep: '^1.0.0' },
+        patchedDependencies: { 'dep@1.0.0': 'escape-dir/dep.patch' },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'root', version: '1.0.0', dependencies: { dep: '^1.0.0' } },
+          'node_modules/dep': lockEntry('dep', '1.0.0'),
+        },
+      }),
+      node_modules: {
+        dep: { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+      },
+    },
+  })
+
+  await t.rejects(buildIdeal(resolve(base, 'proj')), { code: 'EPATCHUNSAFE', path: 'patches/escape.patch' })
+  await t.rejects(buildIdeal(resolve(base, 'projDir')), { code: 'EPATCHUNSAFE', path: 'escape-dir/dep.patch' })
+})
+
+t.test('allows in-project symlink and ..-prefixed patch filenames', async t => {
+  const path = t.testdir({
+    '..fix.patch': PATCH,
+    'real.patch': PATCH,
+    patches: {
+      'link.patch': t.fixture('symlink', '../real.patch'),
+    },
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { a: '^1.0.0', b: '^1.0.0' },
+      patchedDependencies: { 'a@1.0.0': '..fix.patch', 'b@1.0.0': 'patches/link.patch' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', dependencies: { a: '^1.0.0', b: '^1.0.0' } },
+        'node_modules/a': lockEntry('a', '1.0.0'),
+        'node_modules/b': lockEntry('b', '1.0.0'),
+      },
+    }),
+    node_modules: {
+      a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) },
+      b: { 'package.json': JSON.stringify({ name: 'b', version: '1.0.0' }) },
+    },
+  })
+
+  const tree = await buildIdeal(path)
+  const a = tree.inventory.query('name', 'a').values().next().value
+  const b = tree.inventory.query('name', 'b').values().next().value
+  t.equal(a.patched.path, '..fix.patch', 'allows in-project filename starting with ..')
+  t.equal(b.patched.path, 'patches/link.patch', 'allows symlink staying inside project')
+})
+
+t.test('EPATCHUNSAFE on non-string patch path and EPATCHNOTFOUND on directory patch path', async t => {
+  const badType = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { dep: '^1.0.0' },
+      patchedDependencies: { 'dep@1.0.0': 123 },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', dependencies: { dep: '^1.0.0' } },
+        'node_modules/dep': lockEntry('dep', '1.0.0'),
+      },
+    }),
+    node_modules: {
+      dep: { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+    },
+  })
+  await t.rejects(buildIdeal(badType), { code: 'EPATCHUNSAFE' })
+
+  const dirPatch = t.testdir({
+    'dir.patch': {},
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { dep: '^1.0.0' },
+      patchedDependencies: { 'dep@1.0.0': 'dir.patch' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', version: '1.0.0', dependencies: { dep: '^1.0.0' } },
+        'node_modules/dep': lockEntry('dep', '1.0.0'),
+      },
+    }),
+    node_modules: {
+      dep: { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+    },
+  })
+  await t.rejects(buildIdeal(dirPatch), { code: 'EPATCHNOTFOUND', path: 'dir.patch' })
 })

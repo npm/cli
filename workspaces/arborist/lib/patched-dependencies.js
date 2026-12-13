@@ -4,8 +4,8 @@
 const semver = require('semver')
 const npa = require('npm-package-arg')
 const { log } = require('proc-log')
-const { resolve, relative, isAbsolute } = require('node:path')
-const { readFile } = require('node:fs/promises')
+const { resolve, relative, isAbsolute, sep } = require('node:path')
+const { readFile, realpath } = require('node:fs/promises')
 const { patchIntegrity } = require('./patch.js')
 
 // Split a selector key into { name, spec }. spec is null for a name-only key.
@@ -18,6 +18,12 @@ const parseSelector = key => {
 
 const err = (message, code, extra = {}) =>
   Object.assign(new Error(message), { code, ...extra })
+
+// True when `target` is equal to `base` or resolves outside `base`.
+const isOutside = (base, target) => {
+  const rel = relative(base, target)
+  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
 
 // Pick the most specific range among several that all match a version.
 // Returns the strict subset, or throws when ordering is ambiguous.
@@ -69,19 +75,33 @@ const resolvePatchedDependencies = async (tree, { path, allowUnusedPatches, rm }
 
   // cache patch file integrity by path so shared diffs are read once
   const integrityCache = new Map()
+  const rootDir = resolve(path)
+  let realRoot = null
   const readPatch = async patchPath => {
     if (integrityCache.has(patchPath)) {
       return integrityCache.get(patchPath)
     }
+    if (typeof patchPath !== 'string' || !patchPath) {
+      throw err('patch path must be a non-empty string', 'EPATCHUNSAFE', { path: patchPath })
+    }
     // patch files must live inside the project so the patch set stays auditable
-    const abs = resolve(path, patchPath)
-    const rel = relative(path, abs)
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    const abs = resolve(rootDir, patchPath)
+    if (isOutside(rootDir, abs)) {
+      throw err(`patch path escapes the project: ${patchPath}`, 'EPATCHUNSAFE', { path: patchPath })
+    }
+    let realAbs
+    try {
+      realAbs = await realpath(abs)
+    } catch {
+      throw err(`patch file not found: ${patchPath}`, 'EPATCHNOTFOUND', { path: patchPath })
+    }
+    realRoot = realRoot || await realpath(rootDir)
+    if (isOutside(realRoot, realAbs)) {
       throw err(`patch path escapes the project: ${patchPath}`, 'EPATCHUNSAFE', { path: patchPath })
     }
     let contents
     try {
-      contents = await readFile(abs)
+      contents = await readFile(realAbs)
     } catch {
       throw err(`patch file not found: ${patchPath}`, 'EPATCHNOTFOUND', { path: patchPath })
     }

@@ -1,5 +1,5 @@
 const t = require('tap')
-const { resolve } = require('node:path')
+const { resolve, sep } = require('node:path')
 const NpmExtension = require('../lib/npm-extension.js')
 const { discover, hashFile, EXTENSION_POINT } = require('../lib/npm-extension.js')
 
@@ -29,6 +29,40 @@ t.test('discover', async t => {
   // a non-ENOENT read error (here a directory in the file's place) propagates
   const dirNamed = t.testdir({ '.npm-extension.mjs': {} })
   t.throws(() => discover(dirNamed, null), { code: 'EISDIR' }, 'propagates non-ENOENT read errors')
+
+  // a non-ENOENT realpath error (symlink loop) propagates
+  const loopDir = t.testdir({ '.npm-extension.mjs': t.fixture('symlink', '.npm-extension.mjs') })
+  t.throws(() => discover(loopDir, null), { code: 'ELOOP' }, 'propagates non-ENOENT realpath errors')
+
+  // trailing separator on root and legitimate ..-prefixed filename inside root work
+  const normDir = t.testdir({
+    tools: { 'ext.mjs': mjs('return pkg') },
+    '..ext.mjs': mjs('return pkg'),
+  })
+  t.match(discover(normDir + sep, 'tools/ext.mjs'), { format: 'mjs' }, 'handles trailing separator on root')
+  t.match(discover(normDir, '..ext.mjs'), { format: 'mjs' }, 'allows in-root filenames starting with ..')
+  t.throws(() => discover(normDir, '.'), { code: 'ENPMEXTENSIONPATH' }, 'rejects root directory itself')
+
+  // symlinks resolving outside the project root are rejected for both configured and default files
+  const symBase = t.testdir({
+    'outside.mjs': mjs('return pkg'),
+    'outside.cjs': cjs('return pkg'),
+    'outside-dir': { 'ext.mjs': mjs('return pkg') },
+    proj: {
+      'in-root.mjs': mjs('return pkg'),
+      tools: {
+        'escape.mjs': t.fixture('symlink', '../../outside.mjs'),
+        'ok-link.mjs': t.fixture('symlink', '../in-root.mjs'),
+      },
+      'escape-dir': t.fixture('symlink', '../outside-dir'),
+      '.npm-extension.cjs': t.fixture('symlink', '../outside.cjs'),
+    },
+  })
+  const symProj = resolve(symBase, 'proj')
+  t.throws(() => discover(symProj, 'tools/escape.mjs'), { code: 'ENPMEXTENSIONPATH' }, 'rejects escaping symlink extension-file')
+  t.throws(() => discover(symProj, 'escape-dir/ext.mjs'), { code: 'ENPMEXTENSIONPATH' }, 'rejects extension-file through escaping dir symlink')
+  t.throws(() => discover(symProj, null), { code: 'ENPMEXTENSIONPATH' }, 'rejects escaping default extension symlink')
+  t.match(discover(symProj, 'tools/ok-link.mjs'), { format: 'mjs' }, 'allows symlink staying inside project root')
 })
 
 t.test('hashFile is deterministic and format-tagged', async t => {
