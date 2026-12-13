@@ -228,6 +228,51 @@ t.test('missing inert entry with no package version', async t => {
   )
 })
 
+t.test('missing inert entry with package version', async t => {
+  t.strictSame(
+    validateLockfile(
+      new Map(),
+      new Map([
+        ['node_modules/@example/native', {
+          name: '@example/native',
+          version: '1.0.0',
+          inert: true,
+          package: { name: '@example/native', version: '1.0.0' },
+        }],
+      ])
+    ),
+    ['Missing: @example/native@1.0.0 from lock file'],
+    'missing inert optional dep with a version is still a lockfile error'
+  )
+})
+
+t.test('existing lock entry for inert node with no package version', async t => {
+  t.strictSame(
+    validateLockfile(
+      new Map([
+        ['node_modules/@example/native', {
+          name: '@example/native',
+          version: '1.0.0',
+          patched: { path: 'patches/native.patch', integrity: 'sha512-aaa' },
+        }],
+      ]),
+      new Map([
+        ['node_modules/@example/native', {
+          name: '@example/native',
+          version: '',
+          inert: true,
+          package: { name: '@example/native' },
+        }],
+      ])
+    ),
+    [
+      "Invalid: lock file's @example/native@1.0.0 does not satisfy @example/native@",
+      'Invalid: lock file records a patch for @example/native@1.0.0 that package.json no longer declares',
+    ],
+    'existing lock entry still runs version and patch mismatch checks'
+  )
+})
+
 const { validateNpmExtension } = require('../../../lib/utils/validate-lockfile.js')
 
 // build a mock virtual tree with a root hash and optional provenance-bearing nodes
