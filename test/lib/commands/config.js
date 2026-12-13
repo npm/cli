@@ -341,8 +341,11 @@ t.test('config set invalid option', async t => {
 })
 
 t.test('config set nerf-darted option', async t => {
-  const { npm } = await loadMockNpm(t)
+  const { npm, debugFile } = await loadMockNpm(t)
   await npm.exec('config', ['set', '//npm.pkg.github.com/:_authToken', '0xdeadbeef'])
+  const debug = await debugFile()
+  t.notMatch(debug, /0xdeadbeef/, 'protected value is not logged')
+  t.match(debug, /\(protected\)/, 'protected placeholder is logged instead')
   t.equal(
     npm.config.get('//npm.pkg.github.com/:_authToken'),
     '0xdeadbeef',

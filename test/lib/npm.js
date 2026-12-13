@@ -225,6 +225,24 @@ t.test('set process.title', async t => {
     t.equal(process.title, 'npm ls')
   })
 
+  t.test('do not expose non-npm registry token in config set', async t => {
+    const { npm } = await loadMockNpm(t, {
+      config: { usage: true },
+      argv: ['config', 'set', '//npm.pkg.github.com/:_authToken', 'ghp_secretvalue'],
+    })
+    t.equal(npm.title, 'npm config set //npm.pkg.github.com/:_authToken ***')
+    t.notMatch(npm.title, /ghp_secretvalue/)
+  })
+
+  t.test('do not expose otp option value', async t => {
+    const { npm, logs } = await loadMockNpm(t, {
+      config: { usage: true, loglevel: 'verbose' },
+      argv: ['publish', '--otp=123456'],
+    })
+    t.notMatch(npm.title, /123456/)
+    t.notMatch(JSON.stringify(logs.verbose), /123456/)
+  })
+
   t.test('do not expose token being revoked', async t => {
     const { npm } = await loadMockNpm(t, {
       config: {
