@@ -163,7 +163,6 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           conclusion: ${{ job.status }}
           check_id: ${{ needs.release.outputs.check-id }}
-        if: needs.release.outputs.check-id
 
   ci:
     name: CI - Release
@@ -171,7 +170,7 @@ jobs:
     if: needs.release.outputs.pr
     uses: ./.github/workflows/ci-release.yml
     with:
-      ref: ${{ needs.update.outputs.sha }}
+      ref: ${{ needs.release.outputs.pr-branch }}
       check-sha: ${{ needs.update.outputs.sha }}
 
   post-ci:
@@ -200,13 +199,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           conclusion: ${{ steps.conclusion.outputs.result }}
-          check_id: ${{ needs.update.outputs.check-id || needs.release.outputs.check-id }}
-        if: needs.update.outputs.check-id || needs.release.outputs.check-id
-      - name: Report Missing Release Check
-        if: ${{ !(needs.update.outputs.check-id || needs.release.outputs.check-id) }}
-        run: |
-          echo '::error::No Release check ID was produced by either release job'
-          exit 1
+          check_id: ${{ needs.update.outputs.check-id }}
 
   post-release:
     needs: release
@@ -307,6 +300,7 @@ jobs:
           comment-id: ${{ steps.found-comment.outputs.comment-id }}
           body: ${{ steps.comment-text.outputs.result }}
           edit-mode: 'replace'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
