@@ -1627,6 +1627,17 @@ This is a one-time fix-up, please be patient...
         continue
       }
 
+      // A failed target belonging to this scope must remain in place so its
+      // load error can be reported (or pruned if optional).  Other scopes may
+      // still nest a compatible provider below an inherited failed target.
+      const source = node.parent.sourceReference
+      const existing = source.resolve(edge.name)
+      const sourceEdge = source.edgesOut.get(edge.name)
+      if (this.#loadFailures.has(existing) &&
+          (existing.parent === source || sourceEdge?.peer && sourceEdge.to === existing)) {
+        continue
+      }
+
       const parentEdge = node.parent.edgesOut.get(edge.name)
       const { isProjectRoot, isWorkspace } = node.parent.sourceReference
       const isMine = isProjectRoot || isWorkspace

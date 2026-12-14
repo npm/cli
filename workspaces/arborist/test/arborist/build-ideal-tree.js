@@ -5222,6 +5222,44 @@ t.test('circular peer back-off does not crash when node is detached mid-resoluti
     'backs off to plugin@1.0.0 to satisfy the optional peer instead of crashing')
 })
 
+t.test('evicted peer task does not read a detached virtual root (#9911)', async t => {
+  const registry = createRegistry(t, false)
+  await registry.package({
+    manifest: registry.manifest({
+      name: '@t/tui',
+      packuments: [{
+        version: '1.0.0',
+        peerDependencies: { '@t/agent': '*', '@t/y': '1.0.0' },
+      }],
+    }),
+  })
+  const agents = [
+    registry.packument({ name: '@t/agent', version: '1.0.0', peerDependencies: { '@t/llm': '^1.0.0' } }),
+    registry.packument({ name: '@t/agent', version: '2.0.0', peerDependencies: { '@t/llm': '^2.0.0' } }),
+  ]
+  await registry.package({ manifest: registry.manifest({ name: '@t/agent', packuments: agents }), times: 2 })
+  await registry.package({
+    manifest: registry.manifest({
+      name: '@t/y',
+      packuments: [{
+        version: '1.0.0',
+        peerDependencies: { '@t/agent': '^1.0.0', '@t/llm': '^1.0.0' },
+      }],
+    }),
+  })
+  const llms = [
+    registry.packument({ name: '@t/llm', version: '1.0.0' }),
+    registry.packument({ name: '@t/llm', version: '2.0.0' }),
+  ]
+  await registry.package({ manifest: registry.manifest({ name: '@t/llm', packuments: llms }), times: 2 })
+  const path = t.testdir({ 'package.json': JSON.stringify({ name: 'test-9911' }) })
+  const tree = await newArb(path, { global: true }).buildIdealTree({ add: ['@t/tui@1.0.0'] })
+  const tui = tree.children.get('@t/tui')
+  t.ok(tui)
+  t.equal(tui.children.get('@t/agent').version, '1.0.0')
+  t.equal(tui.children.get('@t/llm').version, '1.0.0')
+})
+
 t.test('does not fetch packuments for peerOptional deps that will not be installed', async t => {
   const registry = createRegistry(t, false)
 
@@ -5718,6 +5756,83 @@ t.test('unresolvable dep that is also a peer target reports the load failure, no
   })
 
   await t.rejects(buildIdeal(path), { code: 'ETARGET' })
+})
+
+t.test('failed root dependency with multiple peers does not displace its load error (#10149)', async t => {
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    await t.test(field, async t => {
+      const registry = createRegistry(t, false)
+      const react = registry.manifest({ name: 'react', versions: ['18.2.0', '18.3.1'] })
+      registry.nock.get('/react').reply(200, react).persist()
+
+      for (const name of ['react-dom', 'react-test-renderer']) {
+        await registry.package({
+          manifest: registry.manifest({
+            name,
+            packuments: [{
+              version: '18.2.0',
+              peerDependencies: { react: '^18.2.0' },
+              dependencies: name === 'react-test-renderer'
+                ? { 'react-shallow-renderer': '16.15.0' } : {},
+            }],
+          }),
+        })
+      }
+      await registry.package({
+        manifest: registry.manifest({
+          name: 'react-shallow-renderer',
+          packuments: [{
+            version: '16.15.0',
+            peerDependencies: { react: '^16.0.0 || ^17.0.0 || ^18.0.0' },
+          }],
+        }),
+      })
+      const path = t.testdir({
+        'package.json': JSON.stringify({
+          [field]: { react: '^999.0.0', 'react-dom': '18.2.0', 'react-test-renderer': '18.2.0' },
+        }),
+      })
+      if (field === 'dependencies') {
+        await t.rejects(buildIdeal(path), { code: 'ETARGET' })
+      } else {
+        const tree = await buildIdeal(path)
+        for (const name of ['react', 'react-dom', 'react-test-renderer', 'react-shallow-renderer']) {
+          t.ok(tree.children.get(name).inert, `${name} is inert`)
+        }
+      }
+    })
+  }
+})
+
+t.test('required peer nests below an inherited failed optional target (#10149)', async t => {
+  const registry = createRegistry(t, false)
+  const x = registry.manifest({ name: 'x', versions: ['1.0.0'] })
+  registry.nock.get('/x').reply(200, x).persist()
+  await registry.package({
+    manifest: registry.manifest({
+      name: 'a',
+      packuments: [{ version: '1.0.0', peerDependencies: { x: '1.0.0' } }],
+    }),
+  })
+  await registry.package({
+    manifest: registry.manifest({
+      name: 'wrapper',
+      packuments: [{ version: '1.0.0', dependencies: { a: '1.0.0' } }],
+    }),
+  })
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      dependencies: { wrapper: '1.0.0' },
+      optionalDependencies: { x: '999.0.0' },
+    }),
+  })
+  const tree = await buildIdeal(path)
+  const wrapper = tree.children.get('wrapper')
+  const peer = wrapper.children.get('x')
+  t.equal(peer.version, '1.0.0')
+  t.notOk(peer.inert)
+  t.equal(wrapper.children.get('a').edgesOut.get('x').to, peer)
+  t.ok(tree.children.get('x').inert)
 })
 
 t.test('unresolvable dep already placed in a peer set reports the load failure, not ERESOLVE', async t => {
