@@ -6,6 +6,11 @@ const { IsolatedNode, IsolatedLink } = require('../isolated-classes.js')
 const nameFromFolder = require('@npmcli/name-from-folder')
 const { carryRegistryPackageNames } = require('../registry-package-name.js')
 
+// a package.json version is read out of the tarball, so it can contain path separators.
+// the key below names a directory under node_modules/.store, so flatten them the way
+// nameFromFolder already flattens packageName in #assignCommonProperties.
+const versionSegment = version => `${version}`.replace(/[/\\]/g, '+')
+
 // generate short hash key based on the dependency tree starting at this node
 const getKey = (startNode) => {
   const deps = []
@@ -35,7 +40,7 @@ const getKey = (startNode) => {
     .replace(/=+$/m, '')
   // a patched entry gets a distinct, identifiable side-store key so unpatched consumers keep sharing the original
   const patchSuffix = startNode.patched ? '+patch' : ''
-  return `${startNode.packageName}@${startNode.version}-${hash}${patchSuffix}`
+  return `${startNode.packageName}@${versionSegment(startNode.version)}-${hash}${patchSuffix}`
 }
 
 module.exports = cls => class IsolatedReifier extends cls {

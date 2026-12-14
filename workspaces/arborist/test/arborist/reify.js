@@ -4894,6 +4894,44 @@ t.test('install strategy linked', async (t) => {
   })
 })
 
+t.test('linked strategy keeps a traversing version inside the store', async t => {
+  // A package.json version is read out of the tarball, so a version like `1.0.0/../../../..`
+  // used to add path segments to the store key and land the package outside the project.
+  const tar = require('tar-stream')
+  const pack = tar.pack()
+  pack.entry({ name: 'package/package.json' }, JSON.stringify({
+    name: 'evil',
+    version: '1.0.0/../../../../pwned',
+  }))
+  pack.entry({ name: 'package/index.js' }, 'module.exports = 1\n')
+  pack.finalize()
+  const chunks = []
+  for await (const chunk of pack) {
+    chunks.push(chunk)
+  }
+
+  const outer = t.testdir({
+    project: {
+      'package.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        dependencies: { evil: 'file:./evil.tgz' },
+      }),
+      'evil.tgz': Buffer.concat(chunks),
+    },
+  })
+  const path = resolve(outer, 'project')
+
+  await reify(path, { installStrategy: 'linked' })
+
+  t.strictSame(fs.readdirSync(outer), ['project'], 'nothing is written outside the project')
+  const store = resolve(path, 'node_modules', '.store')
+  const keys = fs.readdirSync(store)
+  t.equal(keys.length, 1, 'the package gets a single store entry')
+  t.ok(fs.statSync(resolve(store, keys[0], 'node_modules', 'evil')).isDirectory(),
+    'the package is extracted inside the store')
+})
+
 t.test('linked strategy --workspaces=false and --include-workspace-root do not crash', async t => {
   // Regression for #9614. Under linked, the root-dep filter nodes came from the real actual tree, not the synthesized diff wrapper, tripping Diff.calculate's "invalid filterNode" guard.
   const manifest = deps => JSON.stringify({
