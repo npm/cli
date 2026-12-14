@@ -373,6 +373,12 @@ class PlaceDep {
         // satisfied by the new dep being placed.
         continue
       }
+      // audit fix will replace this vulnerable peer dependent in the same
+      // tree build, removing the edge that is about to be invalidated
+      if (this.auditReport?.isVulnerable(edge.from) &&
+          this.auditReport.get?.(edge.from.name)?.fixAvailable === true) {
+        continue
+      }
       for (const entryEdge of peerEntrySets(edge.from).keys()) {
         // either this one needs to be pruned and re-evaluated, or marked
         // as peerConflicted and warned about.  If the entryEdge comes in from
