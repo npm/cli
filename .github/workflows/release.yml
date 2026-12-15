@@ -300,3 +300,7 @@ jobs:
           comment-id: ${{ steps.found-comment.outputs.comment-id }}
           body: ${{ steps.comment-text.outputs.result }}
           edit-mode: 'replace'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
