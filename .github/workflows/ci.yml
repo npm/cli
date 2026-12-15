@@ -5,22 +5,10 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
-    paths-ignore:
-      - docs/**
-      - smoke-tests/**
-      - mock-globals/**
-      - mock-registry/**
-      - workspaces/**
   push:
     branches:
       - latest
       - release/v*
-    paths-ignore:
-      - docs/**
-      - smoke-tests/**
-      - mock-globals/**
-      - mock-registry/**
-      - workspaces/**
   schedule:
     # "At 09:00 UTC (02:00 PT) on Monday" https://crontab.guru/#0_9_*_*_1
     - cron: "0 9 * * 1"

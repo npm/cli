@@ -16,7 +16,7 @@ const rootPkgPath = join(CWD, 'package.json')
 const pkg = require(join(CWD, 'package.json'))
 pkg.mapWorkspaces = async ({ public = false } = {}) => {
   const ws = []
-  for (const [name, path] of await mapWorkspaces({ pkg })) {
+  for (const [name, path] of await mapWorkspaces({ cwd: CWD, pkg })) {
     const pkgPath = join(path, 'package.json')
     const pkgJson = require(pkgPath)
 
