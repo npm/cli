@@ -201,6 +201,23 @@ t.test('packageLockOnly can add deps', async t => {
   t.throws(() => fs.statSync(path + '/node_modules'), { code: 'ENOENT' })
 })
 
+t.test('packageLockOnly does not update the hidden lockfile', async t => {
+  const hidden = JSON.stringify({
+    name: 'root',
+    lockfileVersion: 3,
+    requires: true,
+    packages: {},
+  })
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'root' }),
+    node_modules: { '.package-lock.json': hidden },
+  })
+  createRegistry(t, true)
+  await reify(path, { add: ['abbrev'], packageLockOnly: true })
+  t.match(fs.readFileSync(path + '/package-lock.json', 'utf8'), /abbrev/)
+  t.equal(fs.readFileSync(path + '/node_modules/.package-lock.json', 'utf8'), hidden)
+})
+
 t.test('packageLockOnly with linked strategy in workspaces', async t => {
   const path = t.testdir({
     'package.json': JSON.stringify({
