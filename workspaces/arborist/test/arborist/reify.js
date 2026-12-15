@@ -1704,6 +1704,57 @@ t.test('do not excessively duplicate bundled metadeps', async t => {
   t.matchSnapshot(printTree(tree), 'tree')
 })
 
+t.test('skip bundlers replaced while loading an outer bundle', async t => {
+  const { pipeline } = require('node:stream/promises')
+  const { createGzip } = require('node:zlib')
+  const tar = require('tar-stream')
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      dependencies: { a: 'file:a.tgz', b: 'file:b1.tgz' },
+    }),
+  })
+
+  const pack = async (file, pkg, bundled = {}) => {
+    const archive = tar.pack()
+    archive.entry({ name: 'package/package.json' }, JSON.stringify({ version: '1.0.0', ...pkg }))
+    for (const [name, manifest] of Object.entries(bundled)) {
+      archive.entry({ name: `package/node_modules/${name}/package.json` }, JSON.stringify({ name, ...manifest }))
+    }
+    archive.finalize()
+    await pipeline(archive, createGzip(), fs.createWriteStream(join(path, file + '.tgz')))
+  }
+
+  await pack('a', {
+    name: 'a',
+    dependencies: { b: '^2.0.0', c: '1.0.0' },
+    bundleDependencies: ['c'],
+  }, {
+    c: { version: '1.0.0', dependencies: { b: '2.1.0' } },
+    b: { version: '2.1.0' },
+  })
+  await pack('b1', { name: 'b' })
+  // The old b needs a child so it participates in bundle pruning after detachment.
+  const registry = createRegistry(t)
+  const b = registry.manifest({
+    name: 'b',
+    packuments: [{
+      version: '2.0.0',
+      dependencies: { d: '1.0.0', e: '1.0.0' },
+      bundleDependencies: ['e'],
+    }],
+  })
+  await registry.package({ manifest: b })
+  await registry.package({ manifest: registry.manifest({ name: 'd' }) })
+
+  const tree = await reify(path, { installStrategy: 'nested' })
+  const a = tree.children.get('a')
+  t.equal(a.children.get('b').version, '2.1.0', 'bundled b replaces the queued b')
+  t.ok(a.edgesOut.get('b').valid, 'bundled b satisfies the outer package')
+  t.equal(a.children.get('c').edgesOut.get('b').to, a.children.get('b'), 'c resolves bundled b')
+  t.equal(tree.children.get('b').version, '1.0.0', 'keeps the separate root dependency on b')
+})
+
 t.test('do not reify root when root matches duplicated metadep', async t => {
   const path = fixture(t, 'test-root-matches-metadep')
   createRegistry(t, true)

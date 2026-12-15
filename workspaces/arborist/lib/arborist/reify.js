@@ -1168,6 +1168,10 @@ module.exports = cls => class Reifier extends cls {
         continue
       }
       for (const node of bundles) {
+        // An outer bundle may have replaced this node since it was queued.
+        if (node.root !== this.idealTree) {
+          continue
+        }
         for (const name of node.children.keys()) {
           const shadow = node.parent.resolve(name)
           if (!shadow) {
