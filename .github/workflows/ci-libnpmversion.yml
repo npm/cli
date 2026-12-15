@@ -14,9 +14,6 @@ on:
       - .github/**
       - node_modules/**
       - scripts/**
-      - mock-globals/**
-      - mock-registry/**
-      - workspaces/**
   push:
     branches:
       - latest

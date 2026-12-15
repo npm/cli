@@ -9,10 +9,9 @@ paths:
   - .github/**
   - node_modules/**
   - scripts/**
-  {{!-- Workspaces test against each other's local source. --}}
-  - mock-globals/**
-  - mock-registry/**
-  - workspaces/**
+  {{#each (lookup workspaceDependencyGlobs pkgName)}}
+  - {{ . }}
+  {{/each}}
   {{!-- Docs and smoke tests exercise the CLI source directly. --}}
   {{#if (eq pkgName "@npmcli/docs")}}
   - bin/**

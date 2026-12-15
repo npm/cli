@@ -14,9 +14,8 @@ on:
       - .github/**
       - node_modules/**
       - scripts/**
-      - mock-globals/**
       - mock-registry/**
-      - workspaces/**
+      - workspaces/arborist/**
   push:
     branches:
       - latest

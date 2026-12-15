@@ -14,9 +14,18 @@ on:
       - .github/**
       - node_modules/**
       - scripts/**
-      - mock-globals/**
-      - mock-registry/**
-      - workspaces/**
+      - workspaces/arborist/**
+      - workspaces/config/**
+      - workspaces/libnpmaccess/**
+      - workspaces/libnpmdiff/**
+      - workspaces/libnpmexec/**
+      - workspaces/libnpmfund/**
+      - workspaces/libnpmorg/**
+      - workspaces/libnpmpack/**
+      - workspaces/libnpmpublish/**
+      - workspaces/libnpmsearch/**
+      - workspaces/libnpmteam/**
+      - workspaces/libnpmversion/**
       - bin/**
       - lib/**
   push:
