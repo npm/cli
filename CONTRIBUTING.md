@@ -83,6 +83,32 @@ To update the snapshots run:
 TAP_SNAPSHOT=1 node . run test
 ```
 
+## What CI runs
+
+The CLI and each workspace have their own test suite, and each suite has its own GitHub Actions workflow.
+The CLI runs in `ci.yml`, and each workspace runs in `ci-<workspace>.yml`.
+
+The goal is to run every suite that a change could break.
+When in doubt, CI runs a suite rather than skip it.
+Pushes to `latest` and `release/v*`, the weekly schedule, and release pull requests run every suite.
+Pull requests run only the suites a change can affect.
+
+The CLI tests run on every pull request.
+The CLI ships all of the workspaces, so a change anywhere can break it.
+
+A workspace's tests run when a pull request changes:
+
+ - that workspace;
+ - another workspace it depends on, directly or through other workspaces;
+ - shared setup that every CI job uses: `package.json`, `package-lock.json`, `.npmrc`, `.gitattributes`, `node_modules/`, `scripts/`, or `.github/`.
+
+Workspaces are tested against each other's local source, not published copies.
+For example, the `libnpmaccess` tests use the local `@npmcli/mock-registry`, which uses the local `@npmcli/arborist`.
+So an Arborist change runs the `libnpmaccess` tests, but a `libnpmversion` change does not.
+
+The docs and smoke tests also run when CLI code changes (`bin/` or `lib/`), because they load or run the CLI from this checkout.
+The smoke tests also run for changes to `docs/` and `index.js`.
+
 ## What _not_ to contribute?
 
 ### Dependencies

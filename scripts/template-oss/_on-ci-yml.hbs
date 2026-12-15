@@ -1,0 +1,41 @@
+{{#*inline "workspaceCiPaths"}}
+paths:
+  - {{ pkgGlob }}
+  {{!-- Workspace jobs share the root install, scripts, and CI config. --}}
+  - .gitattributes
+  - .npmrc
+  - package.json
+  - package-lock.json
+  - .github/**
+  - node_modules/**
+  - scripts/**
+  {{#each (lookup workspaceDependencyGlobs pkgName)}}
+  - {{ . }}
+  {{/each}}
+  {{!-- Docs and smoke tests exercise the CLI source directly. --}}
+  {{#if (eq pkgName "@npmcli/docs")}}
+  - bin/**
+  - lib/**
+  {{/if}}
+  {{#if (eq pkgName "@npmcli/smoke-tests")}}
+  - bin/**
+  - docs/**
+  - index.js
+  - lib/**
+  {{/if}}
+{{/inline}}
+workflow_dispatch:
+{{!-- Root CI must also run for workspace-only changes. --}}
+pull_request:
+  {{#if isWorkspace}}
+  {{> workspaceCiPaths }}
+  {{/if}}
+{{!-- Pushes to release branches run every suite. --}}
+push:
+  branches:
+    {{#each branchPatterns}}
+    - {{ . }}
+    {{/each}}
+schedule:
+  # "At 09:00 UTC (02:00 PT) on Monday" https://crontab.guru/#0_9_*_*_1
+  - cron: "0 9 * * 1"
