@@ -37,8 +37,8 @@
     "tap": "^16.3.8"
   },
   "dependencies": {
-    "@npmcli/map-workspaces": "^6.0.0",
-    "@npmcli/package-json": "^8.0.0",
+    "@npmcli/map-workspaces": "^6.0.1",
+    "@npmcli/package-json": "^8.0.1",
     "ci-info": "^4.0.0",
     "ini": "^7.0.0",
     "nopt": "^10.0.1",

@@ -398,6 +398,7 @@ graph LR;
   make-fetch-happen-->proc-log;
   make-fetch-happen-->ssri;
   minimatch-->brace-expansion;
+  minimatch-->isaacs-nonrecursive-glob-match["@isaacs/nonrecursive-glob-match"];
   minipass-->yallist;
   minipass-collect-->minipass;
   minipass-fetch-->iconv-lite;
