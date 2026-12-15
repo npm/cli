@@ -896,8 +896,12 @@ class Config {
     }
     const dir = dirname(conf.source)
     await mkdir(dir, { recursive: true })
-    await writeFile(conf.source, iniData, 'utf8')
-    const mode = where === 'user' ? 0o600 : 0o666
+    // The user config holds credentials, so it stays owner-only; every other
+    // config file gets 0o644, since 0o666 left the global npmrc world-writable.
+    // writeFile takes the mode too, so a file created here is never briefly
+    // group/world readable in the window before the chmod lands.
+    const mode = where === 'user' ? 0o600 : 0o644
+    await writeFile(conf.source, iniData, { encoding: 'utf8', mode })
     await chmod(conf.source, mode)
   }
 
