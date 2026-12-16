@@ -7,12 +7,31 @@ on:
   pull_request:
     paths:
       - docs/**
+      - .gitattributes
+      - .npmrc
+      - package.json
+      - package-lock.json
+      - .github/**
+      - node_modules/**
+      - scripts/**
+      - workspaces/arborist/**
+      - workspaces/config/**
+      - workspaces/libnpmaccess/**
+      - workspaces/libnpmdiff/**
+      - workspaces/libnpmexec/**
+      - workspaces/libnpmfund/**
+      - workspaces/libnpmorg/**
+      - workspaces/libnpmpack/**
+      - workspaces/libnpmpublish/**
+      - workspaces/libnpmsearch/**
+      - workspaces/libnpmteam/**
+      - workspaces/libnpmversion/**
+      - bin/**
+      - lib/**
   push:
     branches:
       - latest
       - release/v*
-    paths:
-      - docs/**
   schedule:
     # "At 09:00 UTC (02:00 PT) on Monday" https://crontab.guru/#0_9_*_*_1
     - cron: "0 9 * * 1"
