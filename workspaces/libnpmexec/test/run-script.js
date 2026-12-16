@@ -33,7 +33,7 @@ const mockRunScript = async (t, mocks, { level = 0 } = {}) => {
       ? process.env.ComSpec || 'cmd'
       : process.env.SHELL || 'sh',
     ...opts,
-    flatOptions: { chalk: new Chalk({ level }) },
+    flatOptions: { chalk: new Chalk({ level }), ...opts?.flatOptions },
   })
   return { runScript, outputs, logs }
 }
@@ -242,6 +242,31 @@ t.test('runs cmd.exe executables found on the bin path by absolute path on Windo
     script,
     `"${resolve(path, 'node_modules', '.bin', 'tool.CMD')}"`.replace(/[ ^&()<>|";,*?=@]/g, '^$&')
   )
+})
+
+t.test('looks up cmd.exe executables in the environment the script will run with', async t => {
+  const dir = t.testdir({ cwd: {}, bin: { 'tool.EXE': '', 'tool.CMD': '' } })
+  const runPath = resolve(dir, 'cwd')
+  const env = { PATH: resolve(dir, 'bin'), PATHEXT: '.CMD;.EXE' }
+  let options
+  const { runScript } = await mockRunScript(t, {
+    '@npmcli/run-script': async opts => {
+      options = opts
+    },
+    '../lib/is-windows.js': true,
+  })
+  await runScript({
+    args: ['tool'],
+    flatOptions: { env },
+    path: runPath,
+    runPath,
+    scriptShell: 'cmd.exe',
+  })
+  t.equal(
+    options.pkg.scripts.npx,
+    `"${resolve(dir, 'bin', 'tool.CMD')}"`.replace(/[ ^&()<>|";,*?=@]/g, '^$&')
+  )
+  t.same(options.env, env, 'env is passed on unchanged')
 })
 
 t.test('cmd.exe shims that use %~dp0 resolve their own folder', {

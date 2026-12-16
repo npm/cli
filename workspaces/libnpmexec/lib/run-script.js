@@ -31,7 +31,11 @@ const run = async ({
         )
       }
       if (isWindows) {
-        args[0] = await findCmdExecutable(args[0], { binPaths, runPath, env: process.env })
+        args[0] = await findCmdExecutable(args[0], {
+          binPaths,
+          runPath,
+          env: { ...process.env, ...flatOptions.env },
+        })
       }
       // Protect both cmd.exe's metacharacter parsing and executable-name parsing.
       args[0] = `"${args[0]}"`.replace(/[ ^&()<>|";,*?=@]/g, '^$&')

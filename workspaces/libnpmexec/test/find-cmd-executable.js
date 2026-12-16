@@ -1,9 +1,9 @@
 const t = require('tap')
-const { delimiter, resolve } = require('node:path')
+const { delimiter, dirname, parse, resolve, sep } = require('node:path')
 const { findCmdExecutable, unsafeForCmd } = require('../lib/find-cmd-executable.js')
 
 // an explicit PATHEXT keeps these tests independent of filesystem case sensitivity
-const env = { PATHEXT: '.EXE;.CMD' }
+const env = { PATH: '', PATHEXT: '.EXE;.CMD' }
 
 t.test('unsafeForCmd', async t => {
   for (const name of ['bin%PATH%', 'bin!PATH!', 'bin"name', 'bin\nname', 'bin\0name']) {
@@ -76,6 +76,72 @@ t.test('searches the current directory first, then binPaths, then PATH', async t
   )
 })
 
+t.test('prefers the node-gyp bundled with run-script over one on PATH', async t => {
+  const dir = t.testdir({ 'node-gyp.cmd': '' })
+  t.equal(
+    await findCmdExecutable('node-gyp', {
+      // outside this repo, whose node_modules/.bin also has a node-gyp
+      runPath: parse(dir).root,
+      env: { PATH: dir, PATHEXT: '.cmd' },
+    }),
+    resolve(dirname(require.resolve('@npmcli/run-script')), 'node-gyp-bin', 'node-gyp.cmd')
+  )
+})
+
+t.test('handles quotes in PATH the way cmd.exe does', async t => {
+  const delimited = `with${delimiter}delimiter`
+  const dir = t.testdir({
+    cwd: {},
+    first: { 'tool.CMD': '' },
+    [delimited]: { 'tool.CMD': '' },
+    second: { 'tool.CMD': '' },
+  })
+  const entries = {
+    first: [`"${resolve(dir, 'first')}"`, `${dir}${sep}"first"`],
+    [delimited]: [`"${resolve(dir, delimited)}"`],
+  }
+  for (const [expected, quoted] of Object.entries(entries)) {
+    for (const entry of quoted) {
+      t.equal(
+        await findCmdExecutable('tool', {
+          runPath: resolve(dir, 'cwd'),
+          env: { ...env, PATH: [entry, resolve(dir, 'second')].join(delimiter) },
+        }),
+        resolve(dir, expected, 'tool.CMD'),
+        entry
+      )
+    }
+  }
+})
+
+t.test('reads environment variables case-insensitively', async t => {
+  const dir = t.testdir({
+    cwd: { 'local.CMD': '' },
+    path: { 'local.CMD': '', 'tool.EXE': '', 'tool.CMD': '' },
+  })
+  const opts = {
+    runPath: resolve(dir, 'cwd'),
+    env: {
+      Path: resolve(dir, 'path'),
+      PathExt: '.CMD;.EXE',
+      NODEFAULTCURRENTDIRECTORYINEXEPATH: '1',
+    },
+  }
+  t.equal(await findCmdExecutable('tool', opts), resolve(dir, 'path', 'tool.CMD'))
+  t.equal(await findCmdExecutable('local', opts), resolve(dir, 'path', 'local.CMD'))
+})
+
+t.test('only searches the current directory when there is no PATH', async t => {
+  const runPath = t.testdir({
+    'local.CMD': '',
+    // run-script only adds its directories to a PATH that already exists
+    node_modules: { '.bin': { 'tool.CMD': '' } },
+  })
+  const opts = { runPath, env: { PATHEXT: '.CMD' } }
+  t.equal(await findCmdExecutable('local', opts), resolve(runPath, 'local.CMD'))
+  t.equal(await findCmdExecutable('tool', opts), 'tool')
+})
+
 t.test('tries PATHEXT extensions per directory, in order', async t => {
   const runPath = t.testdir({ 'tool.EXE': '', 'tool.CMD': '' })
   t.equal(await findCmdExecutable('tool', { runPath, env }), resolve(runPath, 'tool.EXE'))
@@ -88,7 +154,7 @@ t.test('uses the name as is when it already has a PATHEXT extension', async t =>
 
 t.test('defaults PATHEXT when it is not set', async t => {
   const runPath = t.testdir({ 'tool.CMD': '' })
-  t.equal(await findCmdExecutable('tool', { runPath, env: {} }), resolve(runPath, 'tool.CMD'))
+  t.equal(await findCmdExecutable('tool', { runPath, env: { PATH: '' } }), resolve(runPath, 'tool.CMD'))
 })
 
 t.test('ignores directories that match a candidate name', async t => {
