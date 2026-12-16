@@ -1148,6 +1148,16 @@ class Node {
       return false
     }
 
+    // if this copy doesn't satisfy some edge that wants it, but the
+    // other copy satisfies all of them, this copy is just shadowing
+    // the valid one.  remove it regardless of version preference,
+    // eg when a workspace dep range is lowered below the nested copy.
+    for (const edge of this.edgesIn) {
+      if (!edge.satisfiedBy(this)) {
+        return true
+      }
+    }
+
     // if we prefer dedupe, or if the version is equal, take the other
     if (preferDedupe || semver.eq(other.version, this.version)) {
       return true
