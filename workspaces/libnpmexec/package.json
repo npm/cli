@@ -56,7 +56,7 @@
   "devDependencies": {
     "@npmcli/eslint-config": "^5.0.1",
     "@npmcli/mock-registry": "^1.0.0",
-    "@npmcli/template-oss": "5.1.1",
+    "@npmcli/template-oss": "5.3.0",
     "bin-links": "^7.0.0",
     "chalk": "^5.2.0",
     "just-extend": "^6.2.0",
@@ -79,7 +79,7 @@
   },
   "templateOSS": {
     "//@npmcli/template-oss": "This file is partially managed by @npmcli/template-oss. Edits may be overwritten.",
-    "version": "5.1.1",
+    "version": "5.3.0",
     "content": "../../scripts/template-oss/index.js"
   }
 }

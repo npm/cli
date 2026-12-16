@@ -35,7 +35,7 @@
   },
   "templateOSS": {
     "//@npmcli/template-oss": "This file is partially managed by @npmcli/template-oss. Edits may be overwritten.",
-    "version": "5.1.1",
+    "version": "5.3.0",
     "content": "../scripts/template-oss/index.js"
   },
   "tap": {
@@ -48,7 +48,7 @@
   "devDependencies": {
     "@npmcli/arborist": "^10.0.0",
     "@npmcli/eslint-config": "^5.0.1",
-    "@npmcli/template-oss": "5.1.1",
+    "@npmcli/template-oss": "5.3.0",
     "json-stringify-safe": "^5.0.1",
     "nock": "^14.0.0",
     "npm-package-arg": "^14.0.0",
