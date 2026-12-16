@@ -77,6 +77,50 @@ t.test('node@1', async t => {
   })
 })
 
+t.test('workspace version rejects invalid strict policy before changing versions', async t => {
+  let versionCalls = 0
+  const { version, prefix } = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'project', workspaces: ['packages/a'] }),
+      packages: { a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) } },
+    },
+    config: ({ home, globalPrefix }) => ({
+      workspaces: true,
+      'strict-allow-scripts': true,
+      'allow-scripts': 'native',
+      userconfig: resolve(home, '.npmrc'),
+      globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: { libnpmversion: () => {
+      versionCalls++
+    } },
+  })
+  const manifest = resolve(prefix, 'packages/a/package.json')
+  const before = readFileSync(manifest, 'utf8')
+  await t.rejects(version.exec(['patch']), { code: 'EALLOWSCRIPTS' })
+  t.equal(versionCalls, 0, 'version command did not begin updating workspaces')
+  t.equal(readFileSync(manifest, 'utf8'), before, 'workspace manifest is unchanged')
+})
+
+t.test('workspace version does not validate update policy when workspace updates are disabled', async t => {
+  const { version } = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'project', workspaces: ['packages/a'] }),
+      packages: { a: { 'package.json': JSON.stringify({ name: 'a', version: '1.0.0' }) } },
+    },
+    config: ({ home, globalPrefix }) => ({
+      workspaces: true,
+      'workspaces-update': false,
+      'strict-allow-scripts': true,
+      'allow-scripts': 'native',
+      userconfig: resolve(home, '.npmrc'),
+      globalconfig: resolve(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: { libnpmversion: () => '1.0.1' },
+  })
+  await t.resolves(version.exec(['patch']))
+})
+
 t.test('empty versions', async t => {
   mockGlobals(t, { 'process.versions': {} }, { replace: true })
 

@@ -562,6 +562,65 @@ t.test('test linked installed as symlinks', async t => {
   t.matchSnapshot(await printLinks(), 'linked package should not be installed')
 })
 
+t.test('strict bare link reviews with the project policy and passes owner paths', async t => {
+  let opts
+  const FakeArborist = function (options) {
+    opts = options
+    this.reify = async () => {}
+  }
+  const { npm, prefix } = await mockNpm(t, {
+    command: 'link',
+    config: ({ home, globalPrefix }) => ({
+      'strict-allow-scripts': true,
+      userconfig: join(home, '.npmrc'),
+      globalconfig: join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'host', version: '1.0.0', allowScripts: { canvas: true } }),
+    },
+    mocks: {
+      '@npmcli/arborist': FakeArborist,
+      '{LIB}/utils/reify-finish.js': async () => {},
+    },
+  })
+
+  await npm.exec('link', [])
+  t.strictSame(opts.strictAllowScriptsPolicy, { canvas: true }, 'strict mode reviews with the project policy')
+  t.strictSame(opts.allowScripts, npm.flatOptions.allowScripts, 'scripts run with the default-mode policy')
+  t.strictSame(opts.allowScriptsOwnerPaths, [
+    ...new Set([resolve(prefix), fs.realpathSync(prefix)]),
+  ])
+})
+
+t.test('strict bare link retains both spellings of a symlinked owner path', async t => {
+  let opts
+  const FakeArborist = function (options) {
+    opts = options
+    this.reify = async () => {}
+  }
+  const { npm, prefix } = await mockNpm(t, {
+    command: 'link',
+    prefixDir: t.fixture('symlink', './other/real-prefix'),
+    otherDirs: { 'real-prefix': { 'package.json': JSON.stringify({ name: 'host', version: '1.0.0' }) } },
+    config: ({ prefix: configPrefix, home, globalPrefix }) => ({
+      prefix: configPrefix,
+      'strict-allow-scripts': true,
+      userconfig: join(home, '.npmrc'),
+      globalconfig: join(globalPrefix, 'etc', 'npmrc'),
+    }),
+    mocks: {
+      '@npmcli/arborist': FakeArborist,
+      '{LIB}/utils/reify-finish.js': async () => {},
+    },
+  })
+
+  await npm.exec('link', [])
+  t.equal(resolve(npm.prefix), resolve(prefix), 'the configured prefix is the symlink')
+  t.strictSame(opts.allowScriptsOwnerPaths, [
+    ...new Set([resolve(prefix), fs.realpathSync(prefix)]),
+  ])
+})
+
 t.test('link threads allowScripts policy through to arborist', async t => {
   const capturedOpts = []
   const FakeArborist = function (opts) {

@@ -1,6 +1,7 @@
 const t = require('tap')
 const isScriptAllowed = require('../lib/script-allowed.js')
-const { matchFileOrDir, trustedDisplay } = isScriptAllowed
+const { matchFileOrDir, trustedDisplay, getPolicySourceKey } = isScriptAllowed
+const { resolve } = require('node:path')
 
 // Test nodes default to a consistent registry-tarball shape: the resolved
 // URL's name+version match the supplied name+version. Tests that need to
@@ -23,6 +24,66 @@ const node = (overrides = {}) => {
     ...overrides,
   }
 }
+
+t.test('late-error policy keys match non-registry sources without exposing credentials', t => {
+  const git = node({
+    resolved: 'git+ssh://git@github.com/foo/bar.git#deadbeefcafebabe1234567890abcdef12345678',
+  })
+  const root = resolve(t.testdir(), 'project')
+  const localPath = resolve(root, 'other')
+  const local = node({
+    resolved: null,
+    root: { path: root },
+    path: localPath,
+    realpath: localPath,
+    linksIn: new Set([{ resolved: 'file:../other' }]),
+    isRegistryDependency: false,
+  })
+  for (const source of [git, local]) {
+    const key = getPolicySourceKey(source)
+    t.ok(key, 'a matching source key is available')
+    t.equal(isScriptAllowed(source, { [key]: true }), true, 'the suggested key approves this source')
+  }
+  t.equal(getPolicySourceKey(node()), null, 'registry packages use their trusted name')
+  t.equal(getPolicySourceKey(node({
+    resolved: 'https://user:password@example.test/archive.tgz', isRegistryDependency: false,
+  })), null, 'credentials are never suggested')
+  t.equal(getPolicySourceKey(node({
+    resolved: 'https://username-token@example.test/archive.tgz', isRegistryDependency: false,
+  })), null, 'username-only URL credentials are never suggested')
+  const gitWithCredentials = node({
+    resolved: 'git+https://username-token@github.com/foo/bar.git#deadbeefcafebabe1234567890abcdef12345678',
+    isRegistryDependency: false,
+  })
+  const safeGitKey = getPolicySourceKey(gitWithCredentials)
+  t.ok(safeGitKey && !safeGitKey.includes('username-token'), 'git suggestion omits credentials')
+  t.equal(isScriptAllowed(gitWithCredentials, { [safeGitKey]: true }), true, 'safe git key matches')
+  t.equal(getPolicySourceKey(node({
+    resolved: 'https://example.test/archive.tgz?token=secret', isRegistryDependency: false,
+  })), null, 'query strings are never suggested')
+  for (const resolved of [
+    'https:////user:password@example.test/archive.tgz',
+    'https:////username-token@example.test/archive.tgz',
+    'https://example.test/archive.tgz#access_token=secret',
+  ]) {
+    t.equal(getPolicySourceKey(node({ resolved, isRegistryDependency: false })), null,
+      'credentials and remote fragments are never suggested')
+  }
+  t.equal(getPolicySourceKey(node({
+    resolved: 'bad name@@@', isRegistryDependency: false,
+  })), null, 'invalid package specifications are not suggested')
+  t.end()
+})
+
+t.test('late-error policy keys reject an invalid parsed remote URL', t => {
+  const mocked = t.mock('../lib/script-allowed.js', {
+    'npm-package-arg': () => ({ type: 'remote' }),
+  })
+  t.equal(mocked.getPolicySourceKey(node({
+    resolved: 'http://[', isRegistryDependency: false,
+  })), null, 'an invalid URL is not suggested')
+  t.end()
+})
 
 t.test('returns null when no policy is set', t => {
   t.equal(isScriptAllowed(node(), null), null)
