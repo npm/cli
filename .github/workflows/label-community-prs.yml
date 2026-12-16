@@ -1,0 +1,27 @@
+name: Label community pull requests
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    # Pull requests from forks come from outside the team, since team members
+    # push branches directly to this repository.
+    if: >-
+      github.repository == 'npm/cli' &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Add Community label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api --method POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=Community'
