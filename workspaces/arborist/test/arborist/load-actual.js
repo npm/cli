@@ -982,7 +982,8 @@ t.test('linked store deps with dist-tag and remote specs are valid', async t => 
   t.test('filesystem scan', async t => {
     const tree = await loadActual(t.testdir(fixture()))
     const { a, r, b } = edges(tree)
-    t.equal(a.to.target.resolved, `${reg}/a/-/a-1.0.0.tgz`, 'store node resolved comes from the logical lockfile entry')
+    t.equal(tree.meta.storeResolved(a.to.target), `${reg}/a/-/a-1.0.0.tgz`, 'store node matches the logical lockfile entry')
+    t.equal(a.to.target.resolved, null, 'store node resolved is not inferred from the lockfile')
     t.ok(a.valid, 'root dist-tag dep is valid')
     t.ok(b.valid, 'transitive dist-tag dep is valid')
     t.ok(r.valid, 'root remote dep is valid')
@@ -1025,7 +1026,7 @@ t.test('linked store deps with dist-tag and remote specs are valid', async t => 
     })))
     const { a, b } = edges(tree)
     t.ok(a.valid, 'store node matching agreeing entries is still valid')
-    t.equal(b.to.target.resolved, null, 'store node matching conflicting entries has no resolved')
+    t.equal(tree.meta.storeResolved(b.to.target), null, 'store node matching conflicting entries has no resolved')
     t.notOk(b.valid, 'dist-tag dep without a resolution is invalid')
   })
 })

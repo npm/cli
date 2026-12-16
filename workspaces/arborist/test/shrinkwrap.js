@@ -1893,7 +1893,9 @@ t.test('store nodes borrow the logical lockfile entry by name and version', asyn
     pkg: { name: 'abbrev', version: '1.0.0' },
   })
 
-  t.equal(storeNode('abbrev@1.0.0-a').resolved, resolved, 'store node gets the logical entry resolved')
+  const matched = storeNode('abbrev@1.0.0-a')
+  t.equal(meta.storeResolved(matched), resolved, 'store node matches the logical entry resolved')
+  t.equal(matched.resolved, null, 'the match is not written to the store node')
   meta.delete(resolve(path, 'node_modules/abbrev'))
-  t.equal(storeNode('abbrev@1.0.0-b').resolved, null, 'deleted entry is no longer used')
+  t.equal(meta.storeResolved(storeNode('abbrev@1.0.0-b')), null, 'deleted entry is no longer used')
 })

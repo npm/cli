@@ -314,6 +314,7 @@ class Shrinkwrap {
   #awaitingUpdate = new Map()
   #storeMetaIndex = null
   #storeMetaPackages = null
+  #storeResolved = new WeakMap()
 
   constructor (options = {}) {
     const {
@@ -644,6 +645,11 @@ class Shrinkwrap {
     return this.#storeMetaIndex.get(`${node.packageName}@${node.version}`) || {}
   }
 
+  // The lockfile resolved matched to a linked store node, for dependency validation only.
+  storeResolved (node) {
+    return this.#storeResolved.get(node) || null
+  }
+
   #resolveMetaNode (loc, name) {
     for (let path = loc; true; path = path.replace(/(^|\/)[^/]*$/, '')) {
       const check = `${path}${path ? '/' : ''}node_modules/${name}`
@@ -864,10 +870,14 @@ class Shrinkwrap {
     // if we have metadata about this node, and it's a match, then
     // try to decorate it.
     if (node.resolved === null || node.integrity === null) {
-      let meta = this.get(node.path)
-      // package-lock.json has no entry at a linked store location, so use the logical entry for the same package.
+      const meta = this.get(node.path)
+      // package-lock.json has no entry at a linked store location, so match the logical entry for the same package.
+      // The match is kept off node.resolved, because script trust reads it and a name@version read from disk does not prove the source.
       if (node.isInStore && !meta.resolved && !meta.integrity) {
-        meta = this.#storeMeta(node)
+        const storeResolved = this.#fixResolved(this.#storeMeta(node).resolved)
+        if (storeResolved) {
+          this.#storeResolved.set(node, storeResolved)
+        }
       }
       const {
         resolved,
@@ -875,14 +885,7 @@ class Shrinkwrap {
         version,
       } = meta
 
-      let pathFixed = null
-      if (resolved) {
-        if (!/^file:/.test(resolved)) {
-          pathFixed = resolved
-        } else {
-          pathFixed = `file:${resolve(this.path, resolved.slice(5))}`
-        }
-      }
+      const pathFixed = this.#fixResolved(resolved)
 
       // if we have one, only set the other if it matches
       // otherwise it could be for a completely different thing.
@@ -909,6 +912,13 @@ class Shrinkwrap {
       }
     }
     this.#awaitingUpdate.set(loc, node)
+  }
+
+  #fixResolved (resolved) {
+    if (!resolved) {
+      return null
+    }
+    return /^file:/.test(resolved) ? `file:${resolve(this.path, resolved.slice(5))}` : resolved
   }
 
   addEdge (edge) {
