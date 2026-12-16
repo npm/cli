@@ -1018,6 +1018,38 @@ t.test('linked store deps with dist-tag and remote specs are valid', async t => 
     t.ok(r.valid, 'root remote dep is valid')
   })
 
+  t.test('relative tarball deps of a store tarball dep are valid', async t => {
+    const tarball = name => `file:tarballs/${name}-1.0.0.tgz`
+    const tree = await loadActual(t.testdir({
+      'package.json': JSON.stringify({ name: 'root', version: '1.0.0', dependencies: { a: tarball('a') } }),
+      'package-lock.json': JSON.stringify({
+        name: 'root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'root', version: '1.0.0', dependencies: { a: tarball('a') } },
+          'node_modules/a': { version: '1.0.0', resolved: tarball('a'), dependencies: { b: 'file:./b-1.0.0.tgz' } },
+          'node_modules/b': { version: '1.0.0', resolved: tarball('b') },
+        },
+      }),
+      node_modules: {
+        a: t.fixture('symlink', '.store/a@1.0.0/node_modules/a'),
+        '.store': {
+          'a@1.0.0': {
+            node_modules: {
+              a: storePkg('a', { b: 'file:./b-1.0.0.tgz' }),
+              b: t.fixture('symlink', '../../b@1.0.0/node_modules/b'),
+            },
+          },
+          'b@1.0.0': { node_modules: { b: storePkg('b') } },
+        },
+      },
+    }))
+    const a = tree.edgesOut.get('a')
+    t.ok(a.valid, 'root tarball dep is valid')
+    t.ok(a.to.target.edgesOut.get('b').valid, 'tarball dep relative to the parent tarball is valid')
+  })
+
   t.test('ambiguous lockfile entries leave the store node unresolved', async t => {
     const tree = await loadActual(t.testdir(fixture({
       'node_modules/a/node_modules/b': { version: '1.0.0', resolved: 'https://example.com/b-1.0.0.tgz' },
