@@ -43,6 +43,7 @@ class PlaceDep {
     this.checks = new Map()
     this.children = []
     this.needEvaluation = new Set()
+    this.pruned = new Set()
     this.peerConflict = null
     this.placed = null
     this.target = null
@@ -436,6 +437,7 @@ class PlaceDep {
       // also prune deps that would be made extraneous.
       const deps = gatherDepSet([node], e => e.to !== node && e.valid)
       for (const node of deps) {
+        this.pruned.add(node)
         node.root = null
       }
       return

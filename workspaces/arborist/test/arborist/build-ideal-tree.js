@@ -977,6 +977,67 @@ t.test('no fix available, linked top package', async t => {
     ]])
 })
 
+t.test('dep moved from root to workspace is not pruned', async t => {
+  createRegistry(t, true)
+  // root used to depend on abbrev@^1.0.0 (hoisted 1.1.1) and the
+  // workspace on abbrev@1.0.3 (nested).  the dep then moved: root
+  // dropped it and the workspace range was raised to ^1.1.0.  the
+  // hoisted copy satisfies the workspace and must not be pruned as
+  // extraneous just because no edge pointed at it in the lockfile.
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root',
+          workspaces: ['packages/*'],
+          dependencies: { abbrev: '^1.0.0' },
+        },
+        'node_modules/abbrev': {
+          version: '1.1.1',
+          resolved: 'https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz',
+        },
+        'node_modules/app': {
+          resolved: 'packages/app',
+          link: true,
+        },
+        'packages/app': {
+          name: 'app',
+          version: '1.0.0',
+          dependencies: { abbrev: '1.0.3' },
+        },
+        'packages/app/node_modules/abbrev': {
+          version: '1.0.3',
+          resolved: 'https://registry.npmjs.org/abbrev/-/abbrev-1.0.3.tgz',
+        },
+      },
+    }),
+    packages: {
+      app: {
+        'package.json': JSON.stringify({
+          name: 'app',
+          version: '1.0.0',
+          dependencies: { abbrev: '^1.1.0' },
+        }),
+      },
+    },
+  })
+  const tree = await buildIdeal(path)
+  const app = tree.edgesOut.get('app').to.target
+  const edge = app.edgesOut.get('abbrev')
+  t.ok(edge.valid, 'workspace abbrev edge is valid')
+  t.equal(edge.to.location, 'node_modules/abbrev',
+    'workspace abbrev resolves to the hoisted copy')
+  t.notOk(app.children.get('abbrev'), 'invalid nested copy is pruned')
+})
+
 t.test('workspaces', async t => {
   await t.test('should install a simple example', async t => {
     createRegistry(t, false)
