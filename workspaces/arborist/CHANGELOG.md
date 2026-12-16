@@ -1,5 +1,9 @@
 # Changelog
 
+## [9.9.5](https://github.com/npm/cli/compare/arborist-v9.9.4...arborist-v9.9.5) (2026-12-16)
+### Bug Fixes
+* [`2569385`](https://github.com/npm/cli/commit/25693858a3d2c85aa836ce1f2df2c764d1f85061) [#10395](https://github.com/npm/cli/pull/10395) arborist: allow registry bundle inspection in dry runs (#10395) (@github-actions[bot], @yszgj-30, @martinrrm, @Copilot)
+
 ## [9.9.4](https://github.com/npm/cli/compare/arborist-v9.9.3...arborist-v9.9.4) (2026-11-17)
 ### Bug Fixes
 * [`e64a7b7`](https://github.com/npm/cli/commit/e64a7b7eee3463c9be3595e6cc2b49d1ae50be68) [#10284](https://github.com/npm/cli/pull/10284) arborist: skip named-edge refresh work for empty leaves (#10284) (@github-actions[bot], @jeffwidman, @Copilot)
