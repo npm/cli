@@ -1,5 +1,20 @@
 # Changelog
 
+## [11.21.4](https://github.com/npm/cli/compare/v11.21.3...v11.21.4) (2026-12-16)
+### Bug Fixes
+* [`911ce3f`](https://github.com/npm/cli/commit/911ce3f8465a2d179badfb8a82746bf84ce64a7d) [#10412](https://github.com/npm/cli/pull/10412) update-notifier: retry missed notices and notify daily (#10412) (@github-actions[bot], @nkolev92)
+* [`565732d`](https://github.com/npm/cli/commit/565732d63aaa1e10e25d1f58191afe3ce3aa2dd1) [#10420](https://github.com/npm/cli/pull/10420) start node once per call in the Windows npm/npx shims (#10420) (@jeffkl, @azchohfi, @Copilot)
+
+
+### Dependencies
+
+* [workspace](https://github.com/npm/cli/releases/tag/arborist-v9.9.5): `@npmcli/arborist@9.9.5`
+* [workspace](https://github.com/npm/cli/releases/tag/config-v10.14.2): `@npmcli/config@10.14.2`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmdiff-v8.1.16): `libnpmdiff@8.1.16`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmexec-v10.3.7): `libnpmexec@10.3.7`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmfund-v7.0.30): `libnpmfund@7.0.30`
+* [workspace](https://github.com/npm/cli/releases/tag/libnpmpack-v9.1.17): `libnpmpack@9.1.17`
+
 ## [11.21.3](https://github.com/npm/cli/compare/v11.21.2...v11.21.3) (2026-11-17)
 ### Bug Fixes
 * [`893a759`](https://github.com/npm/cli/commit/893a75960dc4f8e6e3d039fde935f94ceee35fde) [#10246](https://github.com/npm/cli/pull/10246) treat UCRT64 Git Bash as a unix shell on Windows (#10246) (@github-actions[bot], @ump45nose)
