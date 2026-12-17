@@ -223,8 +223,15 @@ class Edge {
   }
 
   get spec () {
-    if (this.overrides?.value && this.overrides.value !== '*' && this.overrides.name === this.#name) {
-      if (this.overrides.value.startsWith('$')) {
+    if (this.overrides?.value && this.overrides.value !== '*') {
+      const alias = this.overrides.name !== this.#name
+      // An inherited rule can share the target name without matching its range.
+      if (alias && !this.#from?.overrides?.getAliasRule(this)?.isEqual(this.overrides)) {
+        return this.#spec
+      }
+
+      let value = this.overrides.value
+      if (value.startsWith('$')) {
         const ref = this.overrides.value.slice(1)
         let pkg = this.#from?.sourceReference
           ? this.#from?.sourceReference.root.package
@@ -238,12 +245,18 @@ class Edge {
           specValue = this.#calculateReferentialOverrideSpec(ref, pkg)
         }
 
-        if (specValue) {
-          return specValue
+        if (!specValue) {
+          throw new Error(`Unable to resolve reference ${this.overrides.value}`)
         }
-        throw new Error(`Unable to resolve reference ${this.overrides.value}`)
+        value = specValue
       }
-      return this.overrides.value
+      if (alias) {
+        const replacement = npa.resolve(this.overrides.name, value)
+        if (replacement.registry && replacement.type !== 'alias') {
+          return `npm:${this.overrides.name}@${value}`
+        }
+      }
+      return value
     }
     return this.#spec
   }

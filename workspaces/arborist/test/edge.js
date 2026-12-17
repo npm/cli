@@ -273,6 +273,31 @@ t.not(new Edge({
 }).satisfiedBy(b), 'b does not satisfy edge for c')
 reset(a)
 
+t.test('transitive npm aliases match the install name before the target', async (t) => {
+  const resolve = (overrides, spec = 'npm:real@^1', isProjectRoot = false) => {
+    const from = {
+      ...a,
+      edgesOut: new Map(),
+      isProjectRoot,
+      overrides: overrides instanceof OverrideSet ? overrides : new OverrideSet({ overrides }),
+    }
+    return new Edge({ from, type: 'prod', name: 'alias', spec }).spec
+  }
+
+  t.equal(resolve({ real: '2.0.0' }), 'npm:real@2.0.0')
+  t.equal(resolve({ 'real@^1': 'next' }), 'npm:real@next')
+  t.equal(resolve({ 'real@^3': '4' }), 'npm:real@^1')
+  t.equal(resolve({ real: '2', alias: 'npm:fork@3' }), 'npm:fork@3')
+  t.equal(resolve({ real: 'npm:fork@2' }), 'npm:fork@2')
+  t.equal(resolve({ real: 'file:../local' }), 'file:../local')
+  t.equal(resolve({ '@org/real': '^2' }, 'npm:@org/real@1'), 'npm:@org/real@^2')
+  t.equal(resolve({ real: '2' }, 'npm:real@^1', true), 'npm:real@^1')
+  t.equal(resolve({ real: '2' }, 'NPM:real@^1'), 'npm:real@2')
+
+  const parent = new OverrideSet({ overrides: { 'real@^1': '2' } })
+  t.equal(resolve(parent.children.get('real@^1'), 'npm:real@^3'), 'npm:real@^3')
+})
+
 const overrideSet = new OverrideSet({
   overrides: {
     c: '2.x',
