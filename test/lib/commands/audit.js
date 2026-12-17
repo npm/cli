@@ -403,6 +403,62 @@ t.test('audit signatures', async t => {
     }),
   }
 
+  // the integrity manifestWithValidSigs signs for kms-demo@1.0.0
+  const KMS_DEMO_SIGNED_INTEGRITY = 'sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjs' +
+                                    'PEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ=='
+
+  // an install whose lockfile (and hidden lockfile, which is what loadActual
+  // reads the integrity back from) records `integrity` for kms-demo@1.0.0
+  const installWithRecordedIntegrity = integrity => {
+    const packages = {
+      'node_modules/kms-demo': {
+        version: '1.0.0',
+        resolved: 'https://registry.npmjs.org/kms-demo/-/kms-demo-1.0.0.tgz',
+        integrity,
+      },
+    }
+    return {
+      'package.json': JSON.stringify({
+        name: 'test-dep',
+        version: '1.0.0',
+        dependencies: {
+          'kms-demo': '1.0.0',
+        },
+      }),
+      node_modules: {
+        'kms-demo': {
+          'package.json': JSON.stringify({
+            name: 'kms-demo',
+            version: '1.0.0',
+          }),
+        },
+        '.package-lock.json': JSON.stringify({
+          name: 'test-dep',
+          version: '1.0.0',
+          lockfileVersion: 3,
+          requires: true,
+          packages,
+        }),
+      },
+      'package-lock.json': JSON.stringify({
+        name: 'test-dep',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'test-dep',
+            version: '1.0.0',
+            dependencies: {
+              'kms-demo': '^1.0.0',
+            },
+          },
+          ...packages,
+        },
+      }),
+    }
+  }
+
   const installWithValidAttestations = {
     'package.json': JSON.stringify({
       name: 'test-dep',
@@ -991,6 +1047,36 @@ t.test('audit signatures', async t => {
     t.notOk(process.exitCode, 'should exit successfully')
     t.match(joinedOutput(), /audited 1 package/)
     t.matchSnapshot(joinedOutput())
+  })
+
+  t.test('with a valid signature over the installed integrity', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t, {
+      prefixDir: installWithRecordedIntegrity(KMS_DEMO_SIGNED_INTEGRITY),
+    })
+    const registry = new MockRegistry({ tap: t, registry: npm.config.get('registry') })
+    await manifestWithValidSigs({ registry })
+    mockTUF({ npm, target: TUF_VALID_KEYS_TARGET })
+
+    await npm.exec('audit', ['signatures'])
+
+    t.notOk(process.exitCode, 'should exit successfully')
+    t.match(joinedOutput(), /1 package has a verified registry signature/)
+  })
+
+  t.test('with a valid signature over a different tarball', async t => {
+    const tampered = KMS_DEMO_SIGNED_INTEGRITY.replace('sha512-QqZ7', 'sha512-AAAA')
+    const { npm, joinedOutput } = await loadMockNpm(t, {
+      prefixDir: installWithRecordedIntegrity(tampered),
+    })
+    const registry = new MockRegistry({ tap: t, registry: npm.config.get('registry') })
+    await manifestWithValidSigs({ registry })
+    mockTUF({ npm, target: TUF_VALID_KEYS_TARGET })
+
+    await npm.exec('audit', ['signatures'])
+
+    t.equal(process.exitCode, 1, 'should exit with error')
+    t.match(joinedOutput(), /1 package has an invalid registry signature/)
+    t.match(joinedOutput(), /kms-demo@1\.0\.0/)
   })
 
   t.test('with min-release-age set verifies installed versions', async t => {
