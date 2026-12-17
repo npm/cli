@@ -142,6 +142,41 @@ t.test('config list with proxy environment variables', async t => {
   t.match(output, 'environment-related config')
 })
 
+t.test('config list redacts credentials in proxy environment variables', async t => {
+  const originalHTTP = process.env.HTTP_PROXY
+  const originalHTTPS = process.env.HTTPS_PROXY
+
+  t.teardown(() => {
+    if (originalHTTP !== undefined) {
+      process.env.HTTP_PROXY = originalHTTP
+    } else {
+      delete process.env.HTTP_PROXY
+    }
+    if (originalHTTPS !== undefined) {
+      process.env.HTTPS_PROXY = originalHTTPS
+    } else {
+      delete process.env.HTTPS_PROXY
+    }
+  })
+
+  process.env.HTTP_PROXY = 'http://user:hunter2@proxy.example.com:8080'
+  process.env.HTTPS_PROXY = 'https://user:hunter2@secure-proxy.example.com:8443'
+
+  const { npm, joinedOutput } = await loadMockNpm(t, {
+    prefixDir: {
+      '.npmrc': 'tag=value',
+    },
+  })
+
+  await npm.exec('config', ['list'])
+
+  const output = joinedOutput()
+
+  t.match(output, 'HTTP_PROXY = "http://user:***@proxy.example.com:8080"')
+  t.match(output, 'HTTPS_PROXY = "https://user:***@secure-proxy.example.com:8443"')
+  t.notMatch(output, 'hunter2')
+})
+
 t.test('config list --long', async t => {
   const { npm, joinedOutput } = await loadMockNpm(t, {
     prefixDir: {
