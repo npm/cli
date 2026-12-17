@@ -191,6 +191,7 @@ module.exports = cls => class IdealTreeBuilder extends cls {
       await this.#applyUserRequests(options)
       await this.#buildDeps()
       await this.#fixDepFlags()
+      this.#checkAllowLinks()
       await this.#pruneFailedOptional()
       await this.#checkEngineAndPlatform()
       await resolvePatchedDependencies(this.idealTree, {
@@ -861,6 +862,48 @@ module.exports = cls => class IdealTreeBuilder extends cls {
         package: spec.toString(),
       }
     )
+  }
+
+  // #checkAllow only sees specs this run resolves itself, and directory deps installed as symlinks never reach pacote's gate either, because reify's link branch calls symlink() directly.
+  // A Link that came straight out of the lockfile therefore passes both gates untouched, so allow-directory only held on the first install and was skipped by `npm ci` and by every later install with a complete lockfile.
+  // Apply the same gate to those links here. Blocked nodes go through #loadFailures so #pruneFailedOptional gives them the same fatal-vs-optional handling as the resolution-layer gate.
+  #checkAllowLinks () {
+    if ((this.options.allowDirectory ?? 'all') === 'all') {
+      return
+    }
+    for (const node of this.idealTree.inventory.values()) {
+      // workspace links are the project's own packages, never a fetched dependency
+      if (!node.isLink || node.isProjectRoot || node.isWorkspace ||
+          node.inert || node.errors.length) {
+        continue
+      }
+      let blocked = null
+      for (const edge of node.edgesIn) {
+        let spec
+        try {
+          spec = npa.resolve(edge.name, edge.spec, edge.from.realpath)
+        } catch {
+          /* istanbul ignore next: a spec npa cannot parse is already an invalid edge; defensive guard only. */
+          continue
+        }
+        if (spec.type !== 'directory') {
+          continue
+        }
+        try {
+          this.#checkAllow(spec, edge)
+          // some dependent is allowed to pull this in, so the link stays
+          blocked = null
+          break
+        } catch (error) {
+          blocked = blocked || { error, edge }
+        }
+      }
+      if (blocked) {
+        blocked.error.requiredBy = blocked.edge.from?.location || '.'
+        node.errors.push(blocked.error)
+        this.#loadFailures.add(node)
+      }
+    }
   }
 
   // Builds a Node representing a spec we failed to load (allow-* gate, network failure, ENOTARGET, etc.) and records it in #loadFailures so #pruneFailedOptional can later decide whether the failure is fatal or silently dropped for optional deps.
