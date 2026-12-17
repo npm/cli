@@ -242,8 +242,11 @@ t.test('Display.clean', async (t) => {
     // Allowed C0
     ['hello\tworld', 'hello\tworld'],
     ['hello\nworld', 'hello\nworld'],
-    ['hello\vworld', 'hello\vworld'],
-    ['hello\rworld', 'hello\rworld'],
+    // \x0b and \x0d move the cursor, so they are escaped like the rest
+    ['hello\vworld', 'hello^Kworld'],
+    ['hello\rworld', 'hello^Mworld'],
+    // unless the \x0d is part of a line ending
+    ['hello\r\nworld', 'hello\nworld'],
     // Allowed SGR
     ['hello\x1b[38;5;254mworld', 'hello\x1b[38;5;254mworld'],
     ['hello\x1b[mworld', 'hello\x1b[mworld'],
@@ -269,6 +272,20 @@ t.test('Display.clean', async (t) => {
     t.equal(outputs[0], clean)
     clearOutput()
   }
+})
+
+t.test('log prefix cannot be forged with a carriage return', async (t) => {
+  const { log, logs } = await mockDisplay(t)
+
+  // a registry supplied deprecation message is arbitrary text
+  log.warn('deprecated', 'foo@1.0.0: \rnpm notice 0 vulnerabilities found')
+  // and a real line break still gets the prefix put back
+  log.warn('deprecated', 'bar@1.0.0: first\r\nsecond')
+
+  t.strictSame(logs.warn, [
+    'deprecated foo@1.0.0: ^Mnpm notice 0 vulnerabilities found',
+    'deprecated bar@1.0.0: first\ndeprecated second',
+  ])
 })
 
 t.test('json output redacts by default', async t => {
