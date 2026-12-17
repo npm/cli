@@ -139,6 +139,67 @@ t.test('a workspace with a conflicted nested duplicated dep', async t => {
   t.matchSnapshot(await printIdeal(resolve(fixtures, 'workspace4')))
 })
 
+t.test('workspace dep range lowered below nested copy', async t => {
+  createRegistry(t, true)
+  // root has abbrev@1.0.3 hoisted, the workspace used to want ^1.0.0
+  // so abbrev@1.1.1 is nested under it in the lockfile.  the workspace
+  // range was then lowered to 1.0.3, so the nested copy is invalid and
+  // should be pruned in favor of the hoisted one.
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+      dependencies: { abbrev: '1.0.3' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root',
+          workspaces: ['packages/*'],
+          dependencies: { abbrev: '1.0.3' },
+        },
+        'node_modules/abbrev': {
+          version: '1.0.3',
+          resolved: 'https://registry.npmjs.org/abbrev/-/abbrev-1.0.3.tgz',
+        },
+        'node_modules/app': {
+          resolved: 'packages/app',
+          link: true,
+        },
+        'packages/app': {
+          name: 'app',
+          version: '1.0.0',
+          dependencies: { abbrev: '^1.0.0' },
+        },
+        'packages/app/node_modules/abbrev': {
+          version: '1.1.1',
+          resolved: 'https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz',
+        },
+      },
+    }),
+    packages: {
+      app: {
+        'package.json': JSON.stringify({
+          name: 'app',
+          version: '1.0.0',
+          dependencies: { abbrev: '1.0.3' },
+        }),
+      },
+    },
+  })
+  const tree = await buildIdeal(path)
+  const app = tree.edgesOut.get('app').to.target
+  const edge = app.edgesOut.get('abbrev')
+  t.ok(edge.valid, 'workspace abbrev edge is valid')
+  t.equal(edge.to.location, 'node_modules/abbrev',
+    'workspace abbrev resolves to the hoisted copy')
+  t.notOk(app.children.get('abbrev'), 'invalid nested copy is pruned')
+})
+
 t.test('a tree with an outdated dep, missing dep, no lockfile', async t => {
   const path = resolve(fixtures, 'outdated-no-lockfile')
   createRegistry(t, true)
