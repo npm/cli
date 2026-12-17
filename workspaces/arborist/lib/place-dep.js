@@ -298,7 +298,10 @@ class PlaceDep {
     // because we're copying rather than moving them out of the virtual root,
     // otherwise they'd be gone and the peer set would change throughout
     // this loop.
-    for (const peerEdge of this.placed.edgesOut.values()) {
+    // Another peer set may have replaced this task's dep in its virtual root
+    // after the task was queued.  Its remaining peers will be resolved when
+    // the placed node is processed from the dependency queue.
+    for (const peerEdge of virtualRoot ? this.placed.edgesOut.values() : []) {
       if (peerEdge.valid || !peerEdge.peer || peerEdge.peerConflicted) {
         continue
       }
