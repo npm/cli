@@ -1190,6 +1190,11 @@ This is a one-time fix-up, please be patient...
         getChildren: pd => pd.children,
         visit: pd => {
           const { placed, edge, canPlace: cpd, parent } = pd
+          // pruning a dedupable node mutates the tree even when
+          // nothing was placed, so dep flags need recalculating
+          if (pd.pruned.size) {
+            this.#mutateTree = true
+          }
           // if we didn't place anything, nothing to do here
           if (!placed) {
             return
