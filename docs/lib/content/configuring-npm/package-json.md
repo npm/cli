@@ -665,6 +665,9 @@ This flow will occur if your git dependency uses `workspaces`, or if any of the 
 * `install`
 * `postinstall`
 
+Defining a `build` script can trigger this preparation step, but npm does not run that script automatically.
+To build the package before npm packs it, use a `prepare` script such as `"prepare": "npm run build"`.
+
 If your git repository includes pre-built artifacts, you will likely want to make sure that none of the above scripts are defined, or your dependency will be rebuilt for every installation.
 
 #### GitHub URLs
