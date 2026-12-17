@@ -19,6 +19,49 @@ t.match(a, {
 })
 // make sure we don't mess up the class name with the mixin stack trick
 t.equal(Arborist.name, 'Arborist')
+
+t.test('Windows root path preserves only the on-disk casing', t => {
+  const fs = require('node:fs')
+  const { resolve } = require('node:path')
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+  t.teardown(() => Object.defineProperty(process, 'platform', originalPlatform))
+
+  const requested = resolve('CASE-PROJECT')
+  const actual = resolve('Case-Project')
+  const alias = resolve('linked-project')
+  const missing = resolve('missing-project')
+  const calls = []
+  const realpathSync = Object.assign((...args) => fs.realpathSync(...args), {
+    native: path => {
+      calls.push(path)
+      if (path === requested || path === alias) {
+        return actual
+      }
+      if (path === missing) {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      }
+      return path
+    },
+  })
+  const MockArborist = t.mock('../../lib/arborist/index.js', {
+    'node:fs': { ...fs, realpathSync },
+  })
+
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  t.equal(new MockArborist({ path: requested }).path, actual, 'corrects case only')
+  t.equal(new MockArborist({ path: actual }).path, actual, 'keeps the real case')
+  t.equal(new MockArborist({ path: alias }).path, alias, 'does not resolve a link')
+  t.equal(new MockArborist({ path: missing }).path, missing, 'keeps a missing path')
+  t.same(calls, [requested, actual, alias, missing])
+
+  Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+  t.equal(new MockArborist({ path: requested }).path, requested, 'Linux path is untouched')
+  Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+  t.equal(new MockArborist({ path: requested }).path, requested, 'macOS path is untouched')
+  t.equal(calls.length, 4, 'only Windows checks the on-disk path')
+  t.end()
+})
+
 const packumentCache = new Map()
 const c = new Arborist({ packumentCache })
 t.equal(c.options.packumentCache, packumentCache, 'passed in a packument cache')
