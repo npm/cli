@@ -1871,3 +1871,31 @@ t.test('setting lockfileVersion from the file contents', async t => {
       }
     })
 })
+
+t.test('store nodes borrow the logical lockfile entry by name and version', async t => {
+  const resolved = 'https://registry.npmjs.org/abbrev/-/abbrev-1.0.0.tgz'
+  const path = t.testdir({
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root' },
+        'node_modules/abbrev': { version: '1.0.0', resolved },
+      },
+    }),
+  })
+  const meta = await Shrinkwrap.load({ path })
+  const root = new Node({ path, meta, pkg: { name: 'root' } })
+  const storeNode = key => new Node({
+    root,
+    isInStore: true,
+    path: resolve(path, `node_modules/.store/${key}/node_modules/abbrev`),
+    pkg: { name: 'abbrev', version: '1.0.0' },
+  })
+
+  const matched = storeNode('abbrev@1.0.0-a')
+  t.equal(meta.storeResolved(matched), resolved, 'store node matches the logical entry resolved')
+  t.equal(matched.resolved, null, 'the match is not written to the store node')
+  meta.delete(resolve(path, 'node_modules/abbrev'))
+  t.equal(meta.storeResolved(storeNode('abbrev@1.0.0-b')), null, 'deleted entry is no longer used')
+})

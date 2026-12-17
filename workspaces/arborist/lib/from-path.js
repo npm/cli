@@ -18,8 +18,10 @@ const fromPath = (node, edge) => {
     return node.root.realpath
   }
 
-  if (node.resolved) {
-    const spec = npa(node.resolved)
+  // A linked store node keeps its lockfile resolved in the Shrinkwrap.
+  const resolved = node.resolved || node.root?.meta?.storeResolved?.(node)
+  if (resolved) {
+    const spec = npa(resolved)
     if (spec?.type === 'file') {
       return dirname(spec.fetchSpec)
     }
