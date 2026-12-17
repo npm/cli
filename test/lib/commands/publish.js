@@ -353,6 +353,33 @@ t.test('tarball', async t => {
   t.matchSnapshot(joinedOutput(), 'new package json')
 })
 
+for (const allowFile of ['none', 'root']) {
+  t.test(`tarball with allow-file=${allowFile}`, async t => {
+    const { npm, joinedOutput, home, registry } = await loadNpmWithRegistry(t, {
+      config: {
+        'fetch-retries': 0,
+        'allow-file': allowFile,
+        ...auth,
+      },
+      homeDir: {
+        'package.json': JSON.stringify({
+          name: 'test-tar-package',
+          description: 'this was from a tarball',
+          version: '1.0.0',
+        }, null, 2),
+        'index.js': 'console.log("hello world"}',
+      },
+      authorization: token,
+    })
+    const tarball = await pacote.tarball(home, { Arborist })
+    const tarFilename = path.join(home, 'tarball.tgz')
+    fs.writeFileSync(tarFilename, tarball)
+    registry.publish('test-tar-package')
+    await npm.exec('publish', [tarFilename])
+    t.match(joinedOutput(), /\+ test-tar-package@1\.0\.0/)
+  })
+}
+
 t.test('no auth default registry', async t => {
   const { npm } = await loadNpmWithRegistry(t, {
     prefixDir: {
