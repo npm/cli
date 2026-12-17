@@ -2003,6 +2003,42 @@ t.test('warning suppression and logging', async t => {
   t.equal(finalWarnings.length, warningCount, 'no duplicate warnings after second logWarnings()')
 })
 
+t.test('warns on exposed user config containing credentials', {
+  skip: process.platform === 'win32' && 'POSIX file modes only',
+}, async t => {
+  const cases = [
+    ['literal token, group/other readable', '//registry.npmjs.org/:_authToken=secret\n', 0o644, true],
+    ['literal token, group readable', '//registry.npmjs.org/:_authToken=secret\n', 0o640, true],
+    ['literal password, other readable', '//registry.npmjs.org/:_password=secret\n', 0o604, true],
+    ['literal token, owner only', '//registry.npmjs.org/:_authToken=secret\n', 0o600, false],
+    ['env reference token, group/other readable', '//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n', 0o644, false],
+    ['no credentials, group/other readable', 'registry=https://registry.npmjs.org/\n', 0o644, false],
+  ]
+  for (const [name, content, mode, shouldWarn] of cases) {
+    const path = t.testdir({ '.npmrc': content })
+    const file = join(path, '.npmrc')
+    fs.chmodSync(file, mode)
+    const logs = []
+    const logHandler = (...args) => logs.push(args)
+    process.on('log', logHandler)
+    t.teardown(() => process.off('log', logHandler))
+    const config = new Config({
+      npmPath: `${path}/npm`,
+      env: { HOME: path },
+      argv: [process.execPath, __filename, `--userconfig=${file}`],
+      cwd: path,
+      shorthands,
+      definitions,
+      nerfDarts,
+    })
+    await config.load()
+    const warned = logs.some(l =>
+      l[0] === 'warn' && l.join(' ').includes('accessible by other users'))
+    t.equal(warned, shouldWarn, name)
+    process.off('log', logHandler)
+  }
+})
+
 t.test('warn false with unknown env flag and warning removal', async t => {
   const path = t.testdir()
   const logs = []

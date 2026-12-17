@@ -744,17 +744,55 @@ class Config {
     // only catch the error from readFile, not from the loadObject call
     log.silly('config', `load:file:${file}`)
     await readFile(file, 'utf8').then(
-      data => {
+      async data => {
         const parsedConfig = ini.parse(data)
         if (type === 'project' && parsedConfig.prefix) {
           // Log error if prefix is mentioned in project .npmrc
           /* eslint-disable-next-line max-len */
           log.error('config', `prefix cannot be changed from project config: ${file}.`)
         }
+        if (type === 'user') {
+          await this.#warnIfUserConfigIsExposed(file, parsedConfig)
+        }
         return this.#loadObject(parsedConfig, type, file)
       },
       er => this.#loadObject(null, type, file, er)
     )
+  }
+
+  // save('user') forces the user config to 0o600 because it holds
+  // registry credentials, but a pre-existing file (hand-created,
+  // restored from backup, copied from another machine) is read as-is.
+  // Warn when such a file contains a literal credential and is
+  // readable by group or other users. Values that are only an
+  // environment reference (${VAR}) hold no secret in the file itself.
+  async #warnIfUserConfigIsExposed (file, parsedConfig) {
+    // istanbul ignore if - POSIX file modes only
+    if (this.platform === 'win32') {
+      return
+    }
+    const hasLiteralCredential = Object.entries(parsedConfig).some(
+      ([key, value]) =>
+        /(^|:)(_authtoken|_auth|_password)$/i.test(key) &&
+        typeof value === 'string' &&
+        value !== '' &&
+        !/^\$\{[^}]+\}$/.test(value.trim())
+    )
+    if (!hasLiteralCredential) {
+      return
+    }
+    const st = await stat(file).catch(() => null)
+    // istanbul ignore else - the file was just read successfully
+    if (st && (st.mode & 0o077) !== 0) {
+      const mode = (st.mode & 0o777).toString(8).padStart(3, '0')
+      this.queueWarning(
+        'userconfig-permissions',
+        'config',
+        `user config file ${file} contains credentials but is ` +
+        `accessible by other users (mode 0${mode}). ` +
+        `Run \`chmod 600 ${file}\` to protect your registry credentials.`
+      )
+    }
   }
 
   loadBuiltinConfig () {
