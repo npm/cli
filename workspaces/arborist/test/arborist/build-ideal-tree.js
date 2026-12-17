@@ -5064,6 +5064,75 @@ t.test('save=false non-mutating build ignores invalid peerOptional problem edges
   t.ok(tree.children.get('gamma'), 'missing non-peer dependency is resolved')
 })
 
+t.test('restores lockfile entries only reachable through a missing package (#10419)', async t => {
+  // The virtual-tree scan that collects missing/invalid edges walks resolved
+  // edges only. A package that can only be reached through another missing
+  // package is never visited, so its own missing deps stay missing and the
+  // resulting lockfile cannot be used by `npm ci`.
+  const registry = createRegistry(t, false)
+
+  const depAPack = registry.packument({
+    name: 'dep-a',
+    version: '1.0.0',
+    dependencies: { 'dep-b': '^1.0.0', 'dep-c': '^1.0.0' },
+  })
+  const depDPack = registry.packument({
+    name: 'dep-d',
+    version: '1.0.0',
+    dependencies: { 'dep-e': '~1.0.0' },
+  })
+  const depEPack = registry.packument({
+    name: 'dep-e',
+    version: '1.0.0',
+  })
+  await registry.package({ manifest: registry.manifest({ name: 'dep-a', packuments: [depAPack] }) })
+  await registry.package({ manifest: registry.manifest({ name: 'dep-d', packuments: [depDPack] }) })
+  await registry.package({ manifest: registry.manifest({ name: 'dep-e', packuments: [depEPack] }) })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'test-10419',
+      version: '1.0.0',
+      dependencies: { 'dep-a': '1.0.0' },
+    }),
+    // lockfile lost the entries for dep-a and dep-d; dep-d and its dep-e are
+    // now only reachable through the missing dep-a
+    'package-lock.json': JSON.stringify({
+      name: 'test-10419',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'test-10419',
+          version: '1.0.0',
+          dependencies: { 'dep-a': '1.0.0' },
+        },
+        'node_modules/dep-b': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/dep-b/-/dep-b-1.0.0.tgz',
+          dependencies: { 'dep-d': '^1.0.0' },
+        },
+        'node_modules/dep-c': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/dep-c/-/dep-c-1.0.0.tgz',
+          dependencies: { 'dep-f': '^1.0.0' },
+        },
+        'node_modules/dep-f': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/dep-f/-/dep-f-1.0.0.tgz',
+        },
+      },
+    }),
+  })
+
+  const tree = await buildIdeal(path)
+
+  t.ok(tree.children.get('dep-a'), 'dep-a is restored to the tree')
+  t.ok(tree.children.get('dep-d'), 'dep-d is restored to the tree')
+  t.ok(tree.children.get('dep-e'), 'dep-e is restored to the tree')
+})
+
 t.test('update does not leave invalid peerOptional edges when save=false', async t => {
   // npm update defaults to save=false because it should not rewrite package.json
   // ranges. It still mutates and writes the lockfile, so it cannot use the
