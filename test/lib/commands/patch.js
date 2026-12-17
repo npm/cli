@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const fsPromises = require('node:fs/promises')
 const path = require('node:path')
+const { runInNewContext } = require('node:vm')
 const t = require('tap')
 const Arborist = require('@npmcli/arborist')
 const pacote = require('pacote')
@@ -313,7 +314,7 @@ t.test('full round-trip: install, add, edit, commit, ls, rm', async t => {
   await npm.exec('patch', ['add', DEP_NAME])
   const addOut = joinedOutput()
   t.match(addOut, /You can now edit the following directory: /, 'prints edit dir line')
-  t.match(addOut, /When done, run: npm patch commit /, 'prints commit hint line')
+  t.match(addOut, /When done, run:[\s\S]*npm patch commit /, 'prints commit hint')
 
   const editDirMatch = addOut.match(/You can now edit the following directory: (.+)/)
   const editDir = editDirMatch[1].trim()
@@ -463,15 +464,31 @@ t.test('add with edit-dir config uses that directory', async t => {
     config: { 'ignore-scripts': true, audit: false },
     strictRegistryNock: false,
     prefixDir: basePrefix(),
+    mocks: {
+      '{LIB}/utils/is-windows.js': { isWindowsShell: true },
+    },
   })
   await setupDep(npm, registry)
   await npm.exec('install', [])
 
-  const customDir = path.join(npm.prefix, 'my-edit-dir')
+  const customDir = path.join(npm.prefix, "my edit dir's $HOME ’files’")
   npm.config.set('edit-dir', customDir)
   await npm.exec('patch', ['add', DEP_NAME])
-  t.match(joinedOutput(), new RegExp('my-edit-dir'), 'uses configured edit dir')
+  t.match(joinedOutput(),
+    `PowerShell: npm patch commit '${path.join(npm.prefix, "my edit dir''s $HOME ’’files’’")}'`,
+    'quotes the edit directory literally for PowerShell')
+  t.match(joinedOutput(), `Command Prompt: npm patch commit "${customDir}"`,
+    'quotes the edit directory for Command Prompt')
   t.ok(fs.existsSync(path.join(customDir, 'package.json')), 'extracted into configured dir')
+
+  const expansionDir = path.join(npm.prefix, "my edit dir's %USERNAME% & !USERNAME!^")
+  npm.config.set('edit-dir', expansionDir)
+  await npm.exec('patch', ['add', DEP_NAME])
+  const [, script = ''] = joinedOutput().match(/^ {2}Command Prompt: node -e "([^"%!\r\n]+)"$/m) || []
+  const argv = [process.execPath]
+  runInNewContext(script, { process: { argv }, require: () => {} })
+  t.same(argv.slice(1), [require.resolve('../../../bin/npm-cli.js'), 'patch', 'commit', expansionDir],
+    'passes the literal edit directory without Command Prompt expansion')
 })
 
 t.test('add: not-installed bare name rejects with EPATCHNOTINSTALLED', async t => {
@@ -879,6 +896,9 @@ t.test('update conflict leaves an edit dir; commit finalizes the rename', async 
     config: { 'ignore-scripts': true, audit: false },
     strictRegistryNock: false,
     prefixDir: rootWith({ [name]: '^1.0.0' }),
+    mocks: {
+      '{LIB}/utils/is-windows.js': { isWindowsShell: false },
+    },
   })
   // v2 changes the same line the patch edits -> conflict
   await setupVersions(npm, registry, name, { '1.0.0': 'a\nb\nc\n', '2.0.0': 'a\nBB\nc\n' })
@@ -886,13 +906,23 @@ t.test('update conflict leaves an edit dir; commit finalizes the rename', async 
   outputs.length = 0
   await npm.exec('patch', ['add', name])
   const addDir = joinedOutput().match(/directory: (.+)/)[1].trim()
+  t.match(joinedOutput(), `When done, run: npm patch commit '${addDir}'`, 'shares the hint for simple paths')
   fs.writeFileSync(path.join(addDir, 'index.js'), 'a\nMINE\nc\n')
   await npm.exec('patch', ['commit', addDir])
 
   npm.config.set('to', '2.0.0')
+  const conflictDir = path.join(npm.prefix, "resolve patch's $HOME [files]")
+  npm.config.set('edit-dir', conflictDir)
   outputs.length = 0
   await npm.exec('patch', ['update', name])
   const editDir = joinedOutput().match(/Resolve the conflicts in: (.+)/)[1].trim()
+  t.equal(editDir, conflictDir, 'prints the configured conflict edit directory')
+  t.match(joinedOutput(),
+    `POSIX shell: npm patch commit '${path.join(npm.prefix, "resolve patch'\\''s $HOME [files]")}'`,
+    'quotes the conflict edit directory literally for a POSIX shell')
+  t.match(joinedOutput(),
+    `PowerShell: npm patch commit '${path.join(npm.prefix, "resolve patch''s $HOME [files]")}'`,
+    'quotes the conflict edit directory literally for PowerShell')
   t.ok(fs.existsSync(path.join(editDir, '.npm-patch-update.json')), 'cleanup marker written')
   t.match(fs.readFileSync(path.join(editDir, 'index.js'), 'utf8'), /<<<<<<</, 'conflict markers present')
   t.same(readJson(path.join(npm.prefix, 'package.json')).patchedDependencies,
