@@ -10,6 +10,7 @@ It does the management of configuration files that npm uses, but importantly, do
 The only exceptions:
 
 - The `prefix` config value has some special semantics, setting the local prefix if specified on the CLI options and not in global mode, or the global prefix otherwise.
+  A `prefix` in the `project` config file is ignored.
 - The `project` config file is loaded based on the local prefix (which can only be set by the CLI config options, and otherwise defaults to a walk up the folder tree to the first parent containing a `node_modules` folder, `package.json` file, or `package-lock.json` file.)
 - The `userconfig` value, as set by the environment and CLI (defaulting to
   `~/.npmrc`, is used to load user configs.
@@ -33,8 +34,8 @@ The resulting hierarchy of configs:
   The `userconfig` config value can be overridden by the `cli`, `env`, or
   `project` configs to change this value.
 - INI-formatted globalconfig file.
-  eg `some-key = some-value` in the `globalPrefix` folder, which is inferred by looking at the location of the node executable, or the `prefix` setting in the `cli`, `env`, `project`, or `userconfig`.
-  The `globalconfig` value at any of those levels can override this.
+  eg `some-key = some-value` in the `globalPrefix` folder, which is inferred by looking at the location of the node executable, or the `prefix` setting in the `cli`, `env`, or `userconfig`.
+  The `globalconfig` value in the `cli`, `env`, `project`, or `userconfig` can override this.
 - INI-formatted builtin config file.
   eg `some-key = some-value` in `/usr/local/lib/node_modules/npm/npmrc`.
   This is not configurable, and is determined by looking in the `npmPath` folder.
