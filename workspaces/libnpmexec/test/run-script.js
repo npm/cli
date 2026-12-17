@@ -33,7 +33,7 @@ const mockRunScript = async (t, mocks, { level = 0 } = {}) => {
       ? process.env.ComSpec || 'cmd'
       : process.env.SHELL || 'sh',
     ...opts,
-    flatOptions: { chalk: new Chalk({ level }) },
+    flatOptions: { chalk: new Chalk({ level }), ...opts?.flatOptions },
   })
   return { runScript, outputs, logs }
 }
@@ -215,6 +215,86 @@ t.test('cmd.exe quoting preserves paths and literal metacharacters', async t => 
   for (const [command, expected] of cases) {
     await runScript({ args: [command], scriptShell: 'cmd.exe' })
     t.equal(script, expected, command)
+  }
+})
+
+t.test('runs cmd.exe executables found on the bin path by absolute path on Windows', async t => {
+  const pathExt = process.env.PATHEXT
+  process.env.PATHEXT = '.CMD'
+  t.teardown(() => {
+    if (pathExt === undefined) {
+      delete process.env.PATHEXT
+    } else {
+      process.env.PATHEXT = pathExt
+    }
+  })
+
+  const path = t.testdir({ node_modules: { '.bin': { 'tool.CMD': '' } } })
+  let script
+  const { runScript } = await mockRunScript(t, {
+    '@npmcli/run-script': async ({ pkg }) => {
+      script = pkg.scripts.npx
+    },
+    '../lib/is-windows.js': true,
+  })
+  await runScript({ args: ['tool', '--version'], path, runPath: path, scriptShell: 'cmd.exe' })
+  t.equal(
+    script,
+    `"${resolve(path, 'node_modules', '.bin', 'tool.CMD')}"`.replace(/[ ^&()<>|";,*?=@]/g, '^$&')
+  )
+})
+
+t.test('looks up cmd.exe executables in the environment the script will run with', async t => {
+  const dir = t.testdir({ cwd: {}, bin: { 'tool.EXE': '', 'tool.CMD': '' } })
+  const runPath = resolve(dir, 'cwd')
+  const env = { PATH: resolve(dir, 'bin'), PATHEXT: '.CMD;.EXE' }
+  let options
+  const { runScript } = await mockRunScript(t, {
+    '@npmcli/run-script': async opts => {
+      options = opts
+    },
+    '../lib/is-windows.js': true,
+  })
+  await runScript({
+    args: ['tool'],
+    flatOptions: { env },
+    path: runPath,
+    runPath,
+    scriptShell: 'cmd.exe',
+  })
+  t.equal(
+    options.pkg.scripts.npx,
+    `"${resolve(dir, 'bin', 'tool.CMD')}"`.replace(/[ ^&()<>|";,*?=@]/g, '^$&')
+  )
+  t.same(options.env, env, 'env is passed on unchanged')
+})
+
+t.test('cmd.exe shims that use %~dp0 resolve their own folder', {
+  skip: process.platform !== 'win32' && 'Windows only',
+}, async t => {
+  // pnpm writes shims like this, which read %~dp0 directly instead of through
+  // cmd-shim's `CALL :find_dp0` (https://github.com/npm/cli/issues/10344)
+  const path = t.testdir({
+    node_modules: {
+      '.bin': {
+        'tool.cmd': '@node "%~dp0\\..\\tool\\bin\\tool.js" %*\r\n',
+      },
+      tool: {
+        bin: { 'tool.js': 'console.log(JSON.stringify(process.argv.slice(2)))' },
+      },
+    },
+  })
+  const { runScript } = await mockRunScript(t, {
+    '@npmcli/run-script': opts => realRunScript({ ...opts, stdio: 'pipe' }),
+  })
+  for (const args of [[], ['--version'], ['two words', 'literal&argument']]) {
+    const result = await runScript({
+      args: ['tool', ...args],
+      path,
+      runPath: path,
+      scriptShell: 'cmd.exe',
+    })
+    t.same(JSON.parse(result.stdout), args)
   }
 })
 
