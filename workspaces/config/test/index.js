@@ -3,7 +3,7 @@ const t = require('tap')
 const fs = require('node:fs')
 const { readFileSync } = fs
 const { homedir } = require('node:os')
-const { resolve, join, dirname } = require('node:path')
+const { resolve, join, dirname, basename } = require('node:path')
 
 // when running with `npm test` it adds environment variables that
 // mess with the things we expect here, so delete all of those.
@@ -1865,6 +1865,49 @@ t.test('umask', async t => {
     const umask = await mockUmask(t, true)
     t.equal(umask, 0)
   })
+})
+
+t.test('save sets a restrictive mode on the files it writes', async t => {
+  // windows cannot report posix modes, so assert on the mode save() asks for
+  const seen = []
+  const MockedConfig = t.mock('../', {
+    ...fsMocks,
+    'node:fs/promises': {
+      ...mockFsPromises,
+      writeFile: async (file, data, opts) => {
+        seen.push({ call: 'writeFile', file: basename(file), mode: opts?.mode })
+        return fs.promises.writeFile(file, data, opts)
+      },
+      chmod: async (file, mode) => {
+        seen.push({ call: 'chmod', file: basename(file), mode })
+        return fs.promises.chmod(file, mode)
+      },
+    },
+  })
+
+  const dir = t.testdir({ '.npmrc': '' })
+  const config = new MockedConfig({
+    shorthands,
+    definitions,
+    nerfDarts,
+    flatten,
+    npmPath: __dirname,
+    env: { HOME: dir, PREFIX: dir },
+    argv: [process.execPath, __filename],
+  })
+  await config.load()
+
+  config.set('foo', 'bar', 'global')
+  await config.save('global')
+  config.set('foo', 'bar', 'user')
+  await config.save('user')
+
+  t.strictSame(seen, [
+    { call: 'writeFile', file: 'npmrc', mode: 0o644 },
+    { call: 'chmod', file: 'npmrc', mode: 0o644 },
+    { call: 'writeFile', file: '.npmrc', mode: 0o600 },
+    { call: 'chmod', file: '.npmrc', mode: 0o600 },
+  ], 'global config is not world-writable and the user config stays owner-only')
 })
 
 t.test('catch project config prefix error', async t => {
