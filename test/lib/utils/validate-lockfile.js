@@ -247,3 +247,26 @@ t.test('npmExtension: provenance without a root hash and no file fails', async t
   t.match(errors[0], /records \.npm-extension state but no \.npm-extension file is present/,
     'per-node provenance counts as extension state even without a root hash')
 })
+
+const { validateDeclaredDependencies } = require('../../../lib/utils/validate-lockfile.js')
+
+t.test('declaredDependencies: lock file records dependencies package.json no longer declares', async t => {
+  const lockfile = {
+    get: loc => ({
+      '': { dependencies: { a: '^1' }, optionalDependencies: { b: '^1' } },
+      'packages/ws': { devDependencies: { c: '^1' }, peerDependencies: { d: '^1' } },
+    })[loc],
+  }
+  const idealTree = {
+    inventory: new Map([
+      ['', { location: '', isProjectRoot: true, package: { dependencies: { a: '^1' } } }],
+      ['packages/ws', { location: 'packages/ws', isWorkspace: true, package: { dependencies: { d: '^1' } } }],
+      ['packages/new', { location: 'packages/new', isWorkspace: true, package: {} }],
+      ['node_modules/a', { location: 'node_modules/a', package: {} }],
+    ]),
+  }
+  t.strictSame(validateDeclaredDependencies(lockfile, idealTree), [
+    'Invalid: lock file records b in optionalDependencies but package.json does not declare it',
+    'Invalid: lock file records c in devDependencies but packages/ws/package.json does not declare it',
+  ])
+})
