@@ -278,7 +278,7 @@ module.exports = cls => class Reifier extends cls {
     this.actualTree = this.idealTree
     this.idealTree = null
 
-    if (!this.options.global && !this.options.dryRun) {
+    if (!this.options.global && !this.options.dryRun && !this.options.packageLockOnly) {
       if (linked) {
         await this.#saveLinkedHiddenLockfile(isolatedTree)
       } else {
