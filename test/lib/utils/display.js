@@ -73,32 +73,167 @@ t.test('can buffer output when paused', async t => {
   t.strictSame(outputs, ['Message 1', 'Message 2'])
 })
 
-t.test('can do progress', async (t) => {
+t.test('shows package progress by default when progress is enabled', async (t) => {
   const { log, logs, outputs, outputErrors, output, input } = await mockDisplay(t, {
     load: {
       progress: true,
     },
   })
 
-  // wait for initial timer interval to load
-  await timers.setTimeout(200)
-
   log.error('', 'before input')
   output.standard('before input')
+
+  process.emit('progress', 'reify', { name: 'reify', value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:foo:node_modules/foo', { name: 'reify:foo', value: 100, total: 100, done: true })
 
   const end = input.start()
   log.error('', 'during input')
   output.standard('during input')
   end()
 
-  // wait long enough for all spinner frames to render
-  await timers.setTimeout(800)
+  process.emit('progress', 'reify', { name: 'reify', value: 1, total: 102, done: false })
+  process.emit('progress', 'reify:bar:node_modules/bar', { name: 'reify:bar', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { name: 'reify', value: 102, total: 102, done: true })
+
   log.error('', 'after input')
   output.standard('after input')
 
-  t.strictSame([...new Set(outputErrors)].sort(), ['-', '/', '\\', '|'])
+  const err = outputErrors.join('')
+  t.match(err, '📦 [1/1] foo')
+  t.match(err, '📦 [2/2] bar')
+  t.notMatch(err, /\n📦 \[1\/1\] foo\n/)
   t.strictSame(logs, ['error before input', 'error during input', 'error after input'])
   t.strictSame(outputs, ['before input', 'during input', 'after input'])
+})
+
+t.test('can show package progress', async (t) => {
+  const { outputErrors, display, outputs } = await mockDisplay(t, {
+    load: {
+      progress: true,
+    },
+  })
+
+  process.emit('progress', 'idealTree:foo', { name: 'idealTree:foo', actualValue: 1, actualTotal: 1, done: true })
+  process.emit('progress', 'reify', { name: 'reify', value: 0, total: 102, done: false })
+  process.emit('progress', 'reify:very-long-package-name:node_modules/very-long-package-name', {
+    name: 'reify:very-long-package-name',
+    actualValue: 1,
+    actualTotal: 2,
+    done: true,
+  })
+  process.emit('progress', 'reify:zod:node_modules/zod', { name: 'reify:zod', actualValue: 2, actualTotal: 2, done: true })
+  // duplicate completion should be ignored
+  process.emit('progress', 'reify:zod:node_modules/zod', { name: 'reify:zod', actualValue: 2, actualTotal: 2, done: true })
+  process.emit('progress', 'reify', { name: 'reify', value: 102, total: 102, done: true })
+
+  const err = outputErrors.join('')
+  t.match(err, '📦 [1/2] very-long-package-name')
+  t.match(err, '📦 [2/2] zod')
+  t.notMatch(err, '[1/2] very-long-package-name\n')
+  t.notMatch(err, '[2/2] zod\n')
+  t.notMatch(err, '[3/')
+  t.notMatch(err, 'idealTree')
+  t.notMatch(err, 'very-long-package-namezod')
+  t.strictSame(outputs, [])
+
+  // ensure progress handler is finalized/clean
+  display.off()
+})
+
+t.test('package progress uses single-line fallback rendering', async (t) => {
+  const { PassThrough } = require('node:stream')
+  const Display = tmock(t, '{LIB}/utils/display')
+  const chunks = []
+  const stderr = new PassThrough()
+  stderr.isTTY = true
+  stderr.write = (c) => {
+    chunks.push(String(c))
+    return true
+  }
+  const stdout = new PassThrough()
+  stdout.isTTY = true
+  stdout.write = () => true
+  const display = new Display({ stderr, stdout })
+  t.teardown(() => display.off())
+  await display.load({
+    progress: true,
+    loglevel: 'notice',
+    heading: 'npm',
+    stdoutColor: false,
+    stderrColor: false,
+    unicode: true,
+    timing: false,
+    json: false,
+  })
+
+  process.emit('progress', 'reify', { value: 0, total: 102, done: false })
+  process.emit('progress', 'reify:very-long-package-name', { name: 'reify:very-long-package-name', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify:zod', { name: 'reify:zod', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { value: 102, total: 102, done: true })
+
+  const out = chunks.join('')
+  t.match(out, /\r📦 \[1\/2\] very-long-package-name/)
+  t.match(out, /\r📦 \[2\/2\] zod/)
+  t.notMatch(out, /very-long-package-name\n/)
+  // stale chars from longer name are overwritten with spaces on fallback terminals
+  t.match(out, /zod\s+/)
+  t.ok(!out.includes('very-long-package-namezod'))
+})
+
+t.test('package progress ignores invalid events and duplicates', async (t) => {
+  const { outputErrors, display } = await mockDisplay(t, { load: { progress: true } })
+
+  process.emit('progress', 123, { done: true })
+  process.emit('progress', 'reify:foo', null)
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', done: false })
+  process.emit('progress', 'idealTree:foo', { name: 'idealTree:foo', done: true })
+  process.emit('progress', 'reify', { value: 0, total: 102, done: false })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { value: 102, total: 102, done: true })
+  // after completion inactive state ignores package updates
+  process.emit('progress', 'reify:bar', { name: 'reify:bar', value: 100, total: 100, done: true })
+
+  const err = outputErrors.join('')
+  t.match(err, '📦 [1/2] foo')
+  t.notMatch(err, 'bar')
+  t.notMatch(err, 'idealTree')
+  display.off()
+})
+
+t.test('package progress reload resets active state and off clears line', async (t) => {
+  const { outputErrors, display } = await mockDisplay(t, { load: { progress: true } })
+
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  // reload while active exercises disable+enable/reset path
+  await display.load({ progress: true, loglevel: 'silly', stderrColor: false, stdoutColor: false, heading: 'npm' })
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:bar', { name: 'reify:bar', value: 100, total: 100, done: true })
+  display.off()
+
+  const err = outputErrors.join('')
+  t.match(err, 'foo')
+  t.match(err, 'bar')
+})
+
+t.test('package progress does not render on non-tty stderr without cursor methods', async (t) => {
+  const { PassThrough } = require('node:stream')
+  const Display = tmock(t, '{LIB}/utils/display')
+  const chunks = []
+  const stderr = new PassThrough()
+  stderr.isTTY = false
+  stderr.write = (c) => { chunks.push(String(c)); return true }
+  const stdout = new PassThrough()
+  stdout.isTTY = true
+  stdout.write = () => true
+  const display = new Display({ stderr, stdout })
+  t.teardown(() => display.off())
+  await display.load({ progress: true, loglevel: 'notice', heading: 'npm', stdoutColor: false, stderrColor: false, unicode: true, timing: false, json: false })
+  process.emit('progress', 'reify', { value: 0, total: 101, done: false })
+  process.emit('progress', 'reify:foo', { name: 'reify:foo', value: 100, total: 100, done: true })
+  process.emit('progress', 'reify', { value: 101, total: 101, done: true })
+  t.equal(chunks.join(''), '')
 })
 
 t.test('handles log throwing', async (t) => {
