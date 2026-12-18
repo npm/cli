@@ -301,3 +301,91 @@ t.test('audit fix removes a vulnerable transitive dependency with a safe downgra
   t.notOk(tree.children.has('c'),
     'pruned the dependency that caused the metavulnerability')
 })
+
+const warningTracker = (t) => {
+  const warnings = []
+  const onlog = (...msg) => msg[0] === 'warn' && warnings.push(msg)
+  process.on('log', onlog)
+  t.teardown(() => process.removeListener('log', onlog))
+  return warnings
+}
+
+t.test('audit fix does not warn when a vulnerable peer dependent is also updated', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'audit-peer-fix',
+      version: '1.0.0',
+      devDependencies: { cov: '^1.0.0', pkg: '^1.0.0', 'pkg-ui': '^1.0.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'audit-peer-fix',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'audit-peer-fix',
+          version: '1.0.0',
+          devDependencies: { cov: '^1.0.0', pkg: '^1.0.0', 'pkg-ui': '^1.0.0' },
+        },
+        'node_modules/cov': {
+          version: '1.0.0',
+          dev: true,
+          peerDependencies: { pkg: '1.0.0', 'pkg-ui': '1.0.0' },
+        },
+        'node_modules/pkg': {
+          version: '1.0.0',
+          dev: true,
+          peerDependencies: { 'pkg-ui': '1.0.0' },
+        },
+        'node_modules/pkg-ui': {
+          version: '1.0.0',
+          dev: true,
+          peerDependencies: { pkg: '1.0.0' },
+        },
+      },
+    }),
+  })
+
+  const registry = createRegistry(t)
+  registry.audit({
+    results: {
+      cov: [{
+        id: 3,
+        url: 'https://example.test/advisories/3',
+        title: 'Test vulnerability in cov',
+        severity: 'high',
+        vulnerable_versions: '<1.1.0',
+      }],
+      pkg: [{
+        id: 4,
+        url: 'https://example.test/advisories/4',
+        title: 'Test vulnerability in pkg',
+        severity: 'high',
+        vulnerable_versions: '<1.1.0',
+      }],
+    },
+    times: 2,
+  })
+  await mockPackage(registry, 'cov', [
+    { version: '1.0.0', peerDependencies: { pkg: '1.0.0', 'pkg-ui': '1.0.0' } },
+    { version: '1.1.0', peerDependencies: { pkg: '1.1.0', 'pkg-ui': '1.1.0' } },
+  ], 3)
+  await mockPackage(registry, 'pkg', [
+    { version: '1.0.0', peerDependencies: { 'pkg-ui': '1.0.0' } },
+    { version: '1.1.0', peerDependencies: { 'pkg-ui': '1.1.0' } },
+  ], 3)
+  await mockPackage(registry, 'pkg-ui', [
+    { version: '1.0.0', peerDependencies: { pkg: '1.0.0' } },
+    { version: '1.1.0', peerDependencies: { pkg: '1.1.0' } },
+  ], 2)
+
+  const warnings = warningTracker(t)
+  const tree = await newArb(path, { packageLockOnly: true }).audit({ fix: true })
+
+  t.equal(tree.children.get('cov').version, '1.1.0')
+  t.equal(tree.children.get('pkg').version, '1.1.0')
+  t.equal(tree.children.get('pkg-ui').version, '1.1.0')
+  t.strictSame(warnings.filter(w => w[2] === 'overriding peer dependency'), [],
+    'no transient peer override warning')
+})
