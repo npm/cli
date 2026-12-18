@@ -965,6 +965,19 @@ To override `@npm/foo` to `1.0.0`, but only when it's a child of `@npm/bar@2.0.0
 }
 ```
 
+A version-qualified parent key also supplies the override for the parent package unless the object includes a `"."` entry. Set `".": "*"` to keep the original dependency spec for the parent and apply the override only to the child:
+
+```json
+{
+  "overrides": {
+    "@npm/bar@^2.0.0": {
+      ".": "*",
+      "@npm/foo": "1.0.0"
+    }
+  }
+}
+```
+
 You may not set an override for a package that you directly depend on unless both the dependency and the override itself share the exact same spec.
 To make this limitation easier to deal with, overrides may also be defined as a reference to a spec for a direct dependency by prefixing the name of the package you wish the version to match with a `$`.
 
