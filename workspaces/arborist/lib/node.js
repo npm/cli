@@ -1126,6 +1126,12 @@ class Node {
       return false
     }
 
+    // this node can't be removed while a link that something depends on
+    // points at it, or that link would be left without a target
+    if ([...this.linksIn].some(link => link.edgesIn.size)) {
+      return false
+    }
+
     // no one wants it, remove it
     if (this.edgesIn.size === 0) {
       return true
@@ -1252,7 +1258,10 @@ class Node {
       for (const kid of node.children.values()) {
         kid.parent = this
       }
-      if (node.isLink && node.target) {
+      // keep the old target while another link that something depends on
+      // still points at it, such as a shared pnpm store copy
+      if (node.isLink && node.target &&
+        ![...node.target.linksIn].some(link => link !== node && link.edgesIn.size)) {
         node.target.root = null
       }
     }
