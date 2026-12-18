@@ -186,6 +186,20 @@ t.test('single node - with license expression', t => {
   t.end()
 })
 
+t.test('single node - with invalid license expression', t => {
+  const pkg = { ...rootPkg, license: 'MIT/X11' }
+  const node = { ...root, package: pkg }
+  const res = spdxOutput({ npm, nodes: [node] })
+  t.equal(res.packages[0].licenseDeclared, 'NOASSERTION')
+  t.end()
+})
+
+t.test('creation time has no fractional seconds', t => {
+  const res = spdxOutput({ npm, nodes: [root] })
+  t.match(res.creationInfo.created, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
+  t.end()
+})
+
 t.test('single node - with description', t => {
   const pkg = { ...rootPkg, description: 'Package description' }
   const node = { ...root, package: pkg }

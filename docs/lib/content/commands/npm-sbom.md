@@ -135,7 +135,7 @@ SBOMs can be generated in either [SPDX](https://spdx.dev/) or [CycloneDX](https:
   "name": "simple@1.0.0",
   "documentNamespace": "http://spdx.org/spdxdocs/simple-1.0.0-bf81090e-8bbc-459d-bec9-abeb794e096a",
   "creationInfo": {
-    "created": "2023-09-01T00:00:00.001Z",
+    "created": "2023-09-01T00:00:00Z",
     "creators": [
       "Tool: npm/cli-10.1.0"
     ]
