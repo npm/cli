@@ -14,6 +14,7 @@ All logs are written to a debug log, with the path to that file printed if the e
 
 The default location of the logs directory is a directory named `_logs` inside the npm cache.
 This can be changed with the `logs-dir` config option.
+On POSIX systems, npm creates debug logs, timing files, and error reports with read and write permissions for the owner only, subject to the process umask.
 
 For example, if you wanted to write all your logs to the current working directory, you could run: `npm install --logs-dir=.`.
 This is especially helpful in debugging a specific `npm` issue as you can run a command multiple times with different config values and then diff all the log files.
