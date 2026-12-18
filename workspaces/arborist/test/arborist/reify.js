@@ -5223,3 +5223,52 @@ t.test('externalOptionalDependencies excludes inert optional node with installSt
 
   t.end()
 })
+
+t.test('packageLockOnly does not rewrite an existing hidden lockfile', async t => {
+  const pacote = require('pacote')
+  const src = t.testdir({
+    proj: {
+      'package.json': JSON.stringify({
+        name: 'hidden-lockfile',
+        version: '1.0.0',
+        dependencies: { dep: 'file:./dep-1.0.0.tgz' },
+      }),
+    },
+    'dep-1.0.0': { 'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }) },
+    'dep-2.0.0': { 'package.json': JSON.stringify({ name: 'dep', version: '2.0.0' }) },
+  })
+  const path = join(src, 'proj')
+
+  const writeTarball = async version => {
+    const tarball = await pacote.tarball(join(src, `dep-${version}`), { Arborist })
+    fs.writeFileSync(join(path, `dep-${version}.tgz`), tarball)
+  }
+  const installedVersion = () =>
+    JSON.parse(fs.readFileSync(join(path, 'node_modules/dep/package.json'), 'utf8')).version
+  const hiddenVersion = () =>
+    JSON.parse(fs.readFileSync(join(path, 'node_modules/.package-lock.json'), 'utf8'))
+      .packages['node_modules/dep'].version
+  const lockedVersion = () =>
+    JSON.parse(fs.readFileSync(join(path, 'package-lock.json'), 'utf8'))
+      .packages['node_modules/dep'].version
+
+  await writeTarball('1.0.0')
+  await reify(path)
+  t.equal(installedVersion(), '1.0.0', 'first install puts dep 1.0.0 on disk')
+  t.equal(hiddenVersion(), '1.0.0', 'hidden lockfile matches the disk')
+
+  await writeTarball('2.0.0')
+  fs.writeFileSync(join(path, 'package.json'), JSON.stringify({
+    name: 'hidden-lockfile',
+    version: '1.0.0',
+    dependencies: { dep: 'file:./dep-2.0.0.tgz' },
+  }))
+
+  await reify(path, { packageLockOnly: true })
+  t.equal(hiddenVersion(), '1.0.0', 'lockfile-only run leaves the hidden lockfile alone')
+  t.equal(lockedVersion(), '2.0.0', 'lockfile-only run updates package-lock.json')
+
+  await reify(path)
+  t.equal(installedVersion(), '2.0.0', 'the next install actually installs dep 2.0.0')
+  t.equal(hiddenVersion(), '2.0.0', 'hidden lockfile matches the disk again')
+})
