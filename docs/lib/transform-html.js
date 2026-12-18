@@ -67,7 +67,8 @@ function transformHTML (
         url = url.replace(/^\//, prefix)
 
         if (linktype.suffix) {
-          url += linktype.suffix
+          // The suffix belongs to the path, before any query or fragment.
+          url = url.replace(/(?=[?#]|$)/, linktype.suffix)
         }
 
         tag.setAttribute(linktype.attr, url)

@@ -204,6 +204,26 @@ t.test('html', async t => {
     })
   })
 
+  t.test('adds .html before query strings and fragments in local links', async t => {
+    const { html } = await testBuildDocs(t, {
+      content: {
+        'test.md': [
+          '[Page](/test)',
+          '[Section](/test#section)',
+          '[Query](/test?view=all#section)',
+          '[Same page](#section)',
+          '[External](https://example.com/test#section)',
+        ].join('\n'),
+      },
+    })
+    const page = await fs.readFile(join(html, 'test.html'), 'utf8')
+    t.match(page, 'href="./test.html"')
+    t.match(page, 'href="./test.html#section"')
+    t.match(page, 'href="./test.html?view=all#section"')
+    t.match(page, 'href="#section"')
+    t.match(page, 'href="https://example.com/test#section"')
+  })
+
   t.test('succeeds with empty content', async t => {
     await testBuildDocs(t, {
       content: { 'test.md': '' },
