@@ -1280,6 +1280,23 @@ This is a one-time fix-up, please be patient...
       })
     }
 
+    // Keeping a matching ancestor can leave a locked copy in the workspace
+    // if a peer prevents deduplication. Check after placing siblings, since
+    // upgrading the peer dependent in the same install can remove the conflict.
+    if (node.isWorkspace && !this.options.force) {
+      for (const { edge, dep } of placeDeps) {
+        if (edge.peer || !edge.invalid || edge.to.parent !== node) {
+          continue
+        }
+        for (const peer of edge.to.edgesIn) {
+          if (peer.peer && peer.valid && !dep.satisfies(peer) &&
+              node.edgesOut.get(peer.from.name)?.to === peer.from) {
+            this.#failPeerConflict(edge, peer)
+          }
+        }
+      }
+    }
+
     for (const { to } of node.edgesOut.values()) {
       if (to && to.isLink && to.target) {
         this.#linkNodes.add(to)

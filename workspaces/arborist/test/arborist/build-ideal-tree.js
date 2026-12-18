@@ -1051,6 +1051,66 @@ t.test('workspaces', async t => {
     await t.resolveMatchSnapshot(printIdeal(path))
   })
 
+  await t.test('a locked workspace peer can shadow a matching root dependency', async t => {
+    const root = { name: 'root', workspaces: ['app'], dependencies: { foo: '2' } }
+    const app = { name: 'app', version: '1.0.0', dependencies: { foo: '1', plugin: '1' } }
+    const setup = async (t, { plugin = '1', peer = '1' } = {}) => {
+      const registry = createRegistry(t)
+      const foo = registry.packuments(['1.0.0', '2.0.0'], 'foo')
+      await registry.package({ manifest: registry.manifest({ name: 'foo', packuments: foo }) })
+      if (plugin === '2') {
+        const packuments = registry.packuments([
+          { version: '2.0.0', peerDependencies: { foo: '2' } },
+        ], 'plugin')
+        await registry.package({ manifest: registry.manifest({ name: 'plugin', packuments }) })
+      }
+      return t.testdir({
+        'package.json': JSON.stringify(root),
+        'package-lock.json': JSON.stringify({
+          lockfileVersion: 3,
+          packages: {
+            '': root,
+            app,
+            'node_modules/app': { resolved: 'app', link: true },
+            'node_modules/foo': { version: '2.0.0' },
+            'app/node_modules/foo': { version: '1.0.0' },
+            'app/node_modules/plugin': { version: '1.0.0', peerDependencies: { foo: peer } },
+          },
+        }),
+        app: {
+          'package.json': JSON.stringify({ ...app, dependencies: { foo: '2', plugin } }),
+        },
+      })
+    }
+
+    for (const save of [true, false]) {
+      await t.test(`reject an incompatible peer with save=${save}`, async t => {
+        const path = await setup(t)
+        await t.rejects(buildIdeal(path, { save }), {
+          code: 'ERESOLVE',
+          edge: { name: 'foo', spec: '2' },
+          currentEdge: { type: 'peer', name: 'foo', spec: '1' },
+        })
+      })
+    }
+
+    await t.test('force still allows the conflict', async t => {
+      await t.resolves(buildIdeal(await setup(t), { force: true }))
+    })
+
+    await t.test('a compatible peer allows deduplication', async t => {
+      const tree = await buildIdeal(await setup(t, { peer: '1 || 2' }))
+      t.equal(tree.children.get('app').target.resolve('foo'), tree.children.get('foo'))
+    })
+
+    await t.test('updating the peer dependent as well allows deduplication', async t => {
+      const tree = await buildIdeal(await setup(t, { plugin: '2' }))
+      const workspace = tree.children.get('app').target
+      t.equal(workspace.resolve('foo'), tree.children.get('foo'))
+      t.equal(workspace.resolve('plugin').version, '2.0.0')
+    })
+  })
+
   await t.test('should handle conflicting peer deps ranges', async t => {
     createRegistry(t, true)
     const path = resolve(__dirname, '../fixtures/workspaces-peer-ranges')
