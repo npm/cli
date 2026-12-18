@@ -278,7 +278,10 @@ module.exports = cls => class Reifier extends cls {
     this.actualTree = this.idealTree
     this.idealTree = null
 
-    if (!this.options.global && !this.options.dryRun) {
+    // a lockfile-only run never touches node_modules, so it must not write the
+    // hidden lockfile there either: doing so describes a tree that was never
+    // installed, and the next install trusts it and installs nothing.
+    if (!this.options.global && !this.options.dryRun && !this.options.packageLockOnly) {
       if (linked) {
         await this.#saveLinkedHiddenLockfile(isolatedTree)
       } else {
