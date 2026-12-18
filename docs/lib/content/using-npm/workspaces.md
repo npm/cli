@@ -109,6 +109,22 @@ than fetching it from the registry. The resulting entry in workspace **a**'s
 
 Note: other installing commands such as `uninstall`, `ci`, etc will also respect the provided `workspace` configuration.
 
+#### Where workspace dependencies are installed
+
+The `-w` option selects which workspace declares a dependency, not where npm installs it.
+By default, npm hoists dependencies when possible, so if **a** and **b** depend on the same version of `abbrev`, they can share a single copy in the root `node_modules/abbrev`.
+
+To keep dependencies local to each workspace, run this from the project root on a fresh install without a lockfile:
+
+```sh
+npm install --install-strategy=nested
+```
+
+In this example, npm installs separate copies in `packages/a/node_modules/abbrev` and `packages/b/node_modules/abbrev`.
+The workspaces themselves are still linked from the root `node_modules`.
+The `install-strategy` [configuration setting](/using-npm/config) applies to the entire install, not to individual packages.
+An existing lockfile can preserve a previously hoisted layout.
+
 ### Using workspaces
 
 Given the [specifics of how Node.js handles module resolution](https://nodejs.org/dist/latest-v14.x/docs/api/modules.html#modules_all_together) it's possible to consume any defined workspace by its declared `package.json` `name`.
