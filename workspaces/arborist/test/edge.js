@@ -1124,6 +1124,63 @@ t.test('override fallback to local when root missing dependency with from.overri
   t.end()
 })
 
+t.test('override reference resolves from the real root for a node under a virtual root', t => {
+  const placedFrom = {
+    package: {
+      peerDependencies: {
+        foo: '*',
+      },
+    },
+    // a virtual root, whose package is the dependent's and has no 'bar'
+    root: {
+      package: {},
+      sourceReference: {
+        root: {
+          package: {
+            dependencies: {
+              bar: '^1.2.3',
+            },
+          },
+        },
+      },
+    },
+    edgesOut: new Map(),
+    edgesIn: new Set(),
+    // dummy overrides object that returns an override with isEqual defined
+    overrides: {
+      getEdgeRule (edge) {
+        return {
+          value: edge.overrides.value,
+          name: edge.overrides.name,
+          isEqual (other) {
+            return other && this.value === other.value && this.name === other.name
+          },
+        }
+      },
+    },
+    addEdgeOut (edge) {
+      this.edgesOut.set(edge.name, edge)
+    },
+    resolve () {
+      return null
+    },
+  }
+
+  const edge = new Edge({
+    from: placedFrom,
+    type: 'peer',
+    name: 'foo',
+    spec: '*',
+    overrides: {
+      value: '$bar',
+      name: 'foo',
+    },
+  })
+
+  t.equal(edge.spec, '^1.2.3', 'should resolve the reference from the real root')
+  t.end()
+})
+
 t.test('edge with overrides should not crash when target has no overrides', t => {
   const root = {
     name: 'root',

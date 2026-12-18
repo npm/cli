@@ -5,6 +5,7 @@ const util = require('node:util')
 const npa = require('npm-package-arg')
 const depValid = require('./dep-valid.js')
 const OverrideSet = require('./override-set.js')
+const realRoot = require('./real-root.js')
 
 class ArboristEdge {
   constructor (edge) {
@@ -226,9 +227,7 @@ class Edge {
     if (this.overrides?.value && this.overrides.value !== '*' && this.overrides.name === this.#name) {
       if (this.overrides.value.startsWith('$')) {
         const ref = this.overrides.value.slice(1)
-        let pkg = this.#from?.sourceReference
-          ? this.#from?.sourceReference.root.package
-          : this.#from?.root?.package
+        let pkg = realRoot(this.#from)?.package
 
         let specValue = this.#calculateReferentialOverrideSpec(ref, pkg)
 
