@@ -11,7 +11,7 @@ const { existsSync } = require('node:fs')
 const ssri = require('ssri')
 
 class Diff {
-  constructor ({ actual, ideal, filterSet, omit }) {
+  constructor ({ actual, ideal, filterSet, omit, bundleMissing }) {
     this.omit = omit
     this.filterSet = filterSet
     this.children = []
@@ -21,7 +21,7 @@ class Diff {
       this.resolved = this.ideal.resolved
       this.integrity = this.ideal.integrity
     }
-    this.action = getAction(this)
+    this.action = getAction(this, bundleMissing)
     this.parent = null
     // the set of leaf nodes that we rake up to the top level
     this.leaves = []
@@ -36,6 +36,7 @@ class Diff {
     ideal,
     filterNodes = [],
     omit = new Set(),
+    bundleMissing = new Set(),
   }) {
     // if there's a filterNode, then:
     // - get the path from the root to the filterNode.  The root or
@@ -100,14 +101,14 @@ class Diff {
     }
 
     return depth({
-      tree: new Diff({ actual, ideal, filterSet, omit }),
-      getChildren,
+      tree: new Diff({ actual, ideal, filterSet, omit, bundleMissing }),
+      getChildren: diff => getChildren(diff, bundleMissing),
       leave,
     })
   }
 }
 
-const getAction = ({ actual, ideal }) => {
+const getAction = ({ actual, ideal }, bundleMissing) => {
   if (!ideal) {
     return 'REMOVE'
   }
@@ -117,7 +118,7 @@ const getAction = ({ actual, ideal }) => {
   // in the diff, though, because they'll be replaced at reify time anyway
   // Otherwise, add the missing node.
   if (!actual) {
-    return ideal.inDepBundle ? null : 'ADD'
+    return ideal.inDepBundle && !bundleMissing?.has(ideal) ? null : 'ADD'
   }
 
   // always ignore the root node
@@ -191,7 +192,7 @@ const allChildren = node => {
 
 // functions for the walk options when we traverse the trees
 // to create the diff tree
-const getChildren = diff => {
+const getChildren = (diff, bundleMissing) => {
   const children = []
   const {
     actual,
@@ -221,6 +222,7 @@ const getChildren = diff => {
       removed,
       filterSet,
       omit,
+      bundleMissing,
     })
   }
 
@@ -239,6 +241,7 @@ const diffNode = ({
   removed,
   filterSet,
   omit,
+  bundleMissing,
 }) => {
   if (filterSet.size && !(filterSet.has(ideal) || filterSet.has(actual))) {
     return
@@ -256,7 +259,7 @@ const diffNode = ({
     return
   }
 
-  const action = getAction({ actual, ideal })
+  const action = getAction({ actual, ideal }, bundleMissing)
 
   // if it's a match, then get its children
   // otherwise, this is the child diff node
@@ -264,7 +267,7 @@ const diffNode = ({
     if (action === 'REMOVE') {
       removed.push(actual)
     }
-    children.push(new Diff({ actual, ideal, filterSet, omit }))
+    children.push(new Diff({ actual, ideal, filterSet, omit, bundleMissing }))
   } else {
     unchanged.push(ideal)
     // !*! Weird dirty hack warning !*!
@@ -304,7 +307,7 @@ const diffNode = ({
       removed,
       filterSet,
       omit,
-    }))
+    }, bundleMissing))
   }
 }
 

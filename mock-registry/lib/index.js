@@ -101,10 +101,13 @@ class MockRegistry {
     }
 
     t.teardown(() => {
-      Nock.enableNetConnect()
-      server.done()
-      Nock.emitter.off('no match', noMatch)
-      Nock.cleanAll()
+      try {
+        server.done()
+      } finally {
+        Nock.enableNetConnect()
+        Nock.emitter.off('no match', noMatch)
+        Nock.cleanAll()
+      }
     })
 
     return server
@@ -551,9 +554,9 @@ class MockRegistry {
 
   // Used in Arborist to mock the registry from fixture data on disk
   // Will eat up all GET requests to the entire registry, so it probably doesn't work with the other GET routes very well.
-  mocks ({ dir }) {
+  mocks ({ dir, optional = false }) {
     const exists = (p) => fs.stat(p).then((s) => s).catch(() => false)
-    this.nock = this.nock.get(/.*/).reply(async function () {
+    this.nock = this.nock.get(/.*/).optionally(optional).reply(async function () {
       const { headers, path: url } = this.req
       const isCorgi = headers.accept.includes('application/vnd.npm.install-v1+json')
       const encodedUrl = url.replace(/@/g, '').replace(/%2f/gi, '/')
