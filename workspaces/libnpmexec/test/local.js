@@ -1,5 +1,6 @@
 const { log } = require('proc-log')
 const { resolve } = require('node:path')
+const execFile = require('node:util').promisify(require('node:child_process').execFile)
 const t = require('tap')
 const fs = require('node:fs/promises')
 const { resetSeen: resetSeenLinks } = require('bin-links')
@@ -253,6 +254,81 @@ t.test('multiple local pkgs', async t => {
     value: 'local-1.0.0',
     args: ['bar'],
   })
+})
+
+t.test('call without packages does not load the local tree', async t => {
+  let loadActualCount = 0
+  const Arborist = require('@npmcli/arborist')
+  const { pkg, fixtures } = createPkg({
+    name: '@npmcli/create-index',
+    localVersion: '2.0.0',
+  })
+  const { chmod, binLinks, exec, readOutput } = setup(t, {
+    pkg,
+    testdir: fixtures,
+    mocks: {
+      '@npmcli/arborist': class extends Arborist {
+        async loadActual (...args) {
+          loadActualCount++
+          return super.loadActual(...args)
+        }
+      },
+    },
+  })
+
+  await chmod()
+  await binLinks()
+  await exec({ call: 'create-index arg' })
+
+  t.match(await readOutput(), {
+    value: 'local-2.0.0',
+    args: ['arg'],
+  })
+  t.equal(loadActualCount, 0, 'should not read the local tree')
+})
+
+t.test('local bins run without loading arborist, pacote or the preflight', async t => {
+  // a separate process, so modules loaded by other tests or by tap don't count
+  const lib = resolve(__dirname, '../lib/index.js')
+  const script = `
+    const [lib, opts] = process.argv.slice(1)
+    const libRequire = require('node:module').createRequire(lib)
+    require(lib)(JSON.parse(opts)).then(() => {
+      const lazy = ['@npmcli/arborist', 'pacote', './strict-allow-scripts-preflight.js']
+      console.log(JSON.stringify(lazy.filter(m => require.cache[libRequire.resolve(m)])))
+    })
+  `
+  const { pkg, fixtures } = createPkg({
+    name: '@npmcli/create-index',
+    localVersion: '2.0.0',
+  })
+  const { chmod, binLinks, path, readOutput, rmOutput } = setup(t, {
+    pkg,
+    testdir: fixtures,
+  })
+  await chmod()
+  await binLinks()
+
+  const loadedBy = async (opts) => {
+    const { stdout } = await execFile(process.execPath, ['-e', script, lib, JSON.stringify({
+      color: false,
+      globalBin: '',
+      packages: [],
+      yes: true,
+      path,
+      runPath: path,
+      ...opts,
+    })], { cwd: path })
+    t.match(await readOutput(), { value: 'local-2.0.0', args: ['arg'] })
+    await rmOutput()
+    return JSON.parse(stdout.trim().split('\n').pop())
+  }
+
+  t.strictSame(await loadedBy({
+    localBin: resolve(path, 'node_modules', '.bin'),
+    args: ['create-index', 'arg'],
+  }), [], 'a bin in node_modules/.bin')
+  t.strictSame(await loadedBy({ call: 'create-index arg' }), [], '--call without --package')
 })
 
 t.test('no npxCache', async t => {
