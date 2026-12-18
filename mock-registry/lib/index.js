@@ -50,6 +50,9 @@ class MockRegistry {
   #basic
   #debug
   #strict
+  #packageRoot
+  #downloaded = []
+  #requested = new Set()
 
   constructor (opts) {
     if (!opts.registry) {
@@ -60,6 +63,7 @@ class MockRegistry {
     this.#basic = opts.basic
     this.#debug = opts.debug
     this.#strict = opts.strict
+    this.#packageRoot = opts.packageRoot
     // Required for this.package
     this.#tap = opts.tap
     if (this.#tap) {
@@ -119,6 +123,14 @@ class MockRegistry {
       return this.#registry.pathname.slice(0, -1)
     }
     return this.#registry.pathname
+  }
+
+  downloaded () {
+    return [...this.#downloaded]
+  }
+
+  requested (name) {
+    return this.#requested.has(name)
   }
 
   get nock () {
@@ -455,29 +467,115 @@ class MockRegistry {
     ).reply(200)
   }
 
-  async package ({ manifest, times = 1, query, tarballs }) {
+  async package ({ manifest, times = 1, query, tarballs, persist = false }) {
     let nock = this.nock
     const spec = npa(manifest.name)
-    nock = nock.get(this.fullPath(`/${spec.escapedName}`)).times(times)
+    let route = nock.get(this.fullPath(`/${spec.escapedName}`)).times(times)
     if (query) {
-      nock = nock.query(query)
+      route = route.query(query)
     }
-    nock = nock.reply(200, manifest)
+    if (persist) {
+      route = route.optionally()
+    }
+    nock = route.reply(200, () => {
+      this.#requested.add(manifest.name)
+      return manifest
+    })
+    if (persist) {
+      nock = nock.persist()
+    }
     if (tarballs) {
       for (const [version, tarball] of Object.entries(tarballs)) {
         const m = manifest.versions[version]
-        nock = await this.tarball({ manifest: m, tarball })
+        nock = await this.tarball({ manifest: m, tarball, persist })
       }
     }
     this.nock = nock
   }
 
-  async tarball ({ manifest, tarball }) {
+  async tarball ({ manifest, tarball, persist = false }) {
     const nock = this.nock
     const dist = new URL(manifest.dist.tarball)
     const tar = await pacote.tarball(tarball, { Arborist })
-    nock.get(this.fullPath(dist.pathname)).reply(200, tar)
-    return nock
+    let route = nock.get(this.fullPath(dist.pathname))
+    if (persist) {
+      route = route.optionally()
+    }
+    let scope = route.reply(200, () => {
+      this.#downloaded.push(`${manifest.name}@${manifest.version}`)
+      return tar
+    })
+    if (persist) {
+      scope = scope.persist()
+    }
+    return scope
+  }
+
+  // Map package@version specs to manifests, or package names to HTTP status codes.
+  async mockPackages (packages) {
+    const byName = new Map()
+
+    for (const [specifier, value] of Object.entries(packages)) {
+      const spec = npa(specifier)
+      const name = spec.name
+      if (!name) {
+        throw new Error(`Invalid mock package spec: ${specifier}`)
+      }
+
+      if (typeof value === 'number') {
+        this.nock.get(this.fullPath(`/${npa(name).escapedName}`))
+          .optionally()
+          .reply(value, () => {
+            this.#requested.add(name)
+            return { error: 'Not found' }
+          })
+          .persist()
+        continue
+      }
+
+      if (spec.type !== 'version') {
+        throw new Error(`Mock package spec must include a version: ${specifier}`)
+      }
+
+      const version = spec.fetchSpec
+      const entries = byName.get(name) || []
+      entries.push({ ...value, name, version })
+      byName.set(name, entries)
+    }
+
+    for (const [name, entries] of byName) {
+      const tarballs = {}
+      const packuments = []
+
+      for (const { packageFiles = {}, ...packument } of entries) {
+        packuments.push(packument)
+        if (!this.#packageRoot) {
+          throw new Error('mockPackages requires a packageRoot')
+        }
+        const directory = path.join(
+          this.#packageRoot,
+          `${name.replace('/', '+')}-${packument.version}`
+        )
+        const files = {
+          'package.json': JSON.stringify(packument),
+          'index.js': 'module.exports = "hello world"',
+          ...packageFiles,
+        }
+
+        for (const [filename, contents] of Object.entries(files)) {
+          const file = path.join(directory, filename)
+          await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(file, contents)
+        }
+        tarballs[packument.version] = directory
+      }
+
+      await this.package({
+        manifest: this.manifest({ name, packuments }),
+        tarballs,
+        persist: true,
+      })
+    }
   }
 
   // either pass in packuments if you need to set specific attributes besides version,

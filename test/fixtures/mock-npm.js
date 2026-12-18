@@ -117,6 +117,8 @@ const setupMockNpm = async (t, {
   exec = null, // optionally exec the command before returning
   // test dirs
   prefixDir = {},
+  project = null, // package.json fields, with default name and version
+  platform = null, // npm os/cpu/libc overrides
   prefixOverride = null, // sets global and local prefix to this, the same as the `--prefix` flag
   homeDir = {},
   cacheDir = {},
@@ -148,6 +150,20 @@ const setupMockNpm = async (t, {
 
   if (!init && load) {
     throw new Error('cant `load` without `init`')
+  }
+
+  if (project) {
+    if (Object.hasOwn(prefixDir, 'package.json')) {
+      throw new Error('cannot set both project and prefixDir[package.json]')
+    }
+    prefixDir = {
+      ...prefixDir,
+      'package.json': JSON.stringify({
+        name: 'test-package',
+        version: '1.0.0',
+        ...project,
+      }),
+    }
   }
 
   // These are globals manipulated by npm itself that we need to reset to their
@@ -206,7 +222,11 @@ const setupMockNpm = async (t, {
     color: false,
   }
 
-  const { argv, env, config } = Object.entries({ ...defaultConfigs, ...withDirs(_config) })
+  const { argv, env, config } = Object.entries({
+    ...defaultConfigs,
+    ...withDirs(_config),
+    ...platform,
+  })
     .reduce((acc, [key, value]) => {
       // nerfdart configs passed in need to be set via env var instead of argv
       // and quoted with `"` so mock globals will ignore that it contains dots
@@ -303,9 +323,13 @@ const setupMockNpm = async (t, {
 
 const loadNpmWithRegistry = async (t, opts) => {
   const mock = await setupMockNpm(t, opts)
+  const { registry } = loadRegistry(t, mock, opts)
+  if (opts.packages) {
+    await registry.mockPackages(opts.packages)
+  }
   return {
     ...mock,
-    ...loadRegistry(t, mock, opts),
+    registry,
     ...loadFsAssertions(t, mock),
   }
 }
@@ -314,6 +338,7 @@ const loadRegistry = (t, mock, opts) => {
   const registry = new MockRegistry({
     tap: t,
     registry: opts.registry ?? mock.npm.config.get('registry'),
+    packageRoot: path.join(mock.testdir, 'mock-registry-packages'),
     authorization: opts.authorization,
     basic: opts.basic,
     debug: opts.debugRegistry ?? false,
@@ -323,6 +348,15 @@ const loadRegistry = (t, mock, opts) => {
 }
 
 const loadFsAssertions = (t, mock) => {
+  const lockfile = (name) => {
+    const lock = JSON.parse(fsSync.readFileSync(path.join(mock.npm.prefix, 'package-lock.json'), 'utf8'))
+    return name ? lock.packages[`node_modules/${name}`] : lock
+  }
+
+  const installed = name => fsSync.existsSync(
+    path.join(mock.npm.prefix, 'node_modules', name, 'package.json')
+  )
+
   const fileShouldExist = (filePath) => {
     t.equal(
       fsSync.existsSync(path.join(mock.npm.prefix, filePath)), true, `${filePath} should exist`
@@ -377,7 +411,7 @@ const loadFsAssertions = (t, mock) => {
     packageDirty,
   }
 
-  return { assert }
+  return { assert, lockfile, installed }
 }
 
 /** breaks down a spec "abbrev@1.1.1" into different parts for mocking */
