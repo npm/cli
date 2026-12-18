@@ -47,6 +47,7 @@ const _trashList = Symbol.for('trashList')
 const _bundledPayloadPaths = Symbol.for('bundledPayloadPaths')
 const _handleOptionalFailure = Symbol.for('handleOptionalFailure')
 const _loadTrees = Symbol.for('loadTrees')
+const _readRegistryBundleMetadata = Symbol.for('readRegistryBundleMetadata')
 // defined by rebuild mixin
 const _checkBins = Symbol.for('checkBins')
 
@@ -393,6 +394,7 @@ module.exports = cls => class Reifier extends cls {
     const timeEnd = time.start('reify:loadTrees')
     const bitOpt = {
       ...options,
+      [_readRegistryBundleMetadata]: true,
       complete: this.options.packageLockOnly || this.options.dryRun,
     }
 
@@ -512,6 +514,7 @@ module.exports = cls => class Reifier extends cls {
     // find all the nodes that need to change between the actual
     // and ideal trees.
     this.diff = Diff.calculate({
+      bundleMissing: this.#bundleMissing,
       omit: this.#omit,
       filterNodes,
       actual: this.#linkedActualForDiff || this.actualTree,
@@ -1112,6 +1115,31 @@ module.exports = cls => class Reifier extends cls {
             path: node.path,
           })
           const notTransplanted = new Set(node.children.keys())
+          // Nested package nodes are replaced when the archive is loaded.
+          // Save separately resolved descendants so archive loading cannot
+          // discard dependencies that still need to be unpacked.
+          const supplemental = []
+          const queue = [...node.children.values()]
+          for (let i = 0; i < queue.length; i++) {
+            const child = queue[i]
+            if (child.isLink) {
+              continue
+            }
+            queue.push(...child.children.values())
+            if (child.parent !== node && child.resolved && child.integrity) {
+              supplemental.push({
+                child,
+                parentLoc: child.parent.location,
+                parentName: child.parent.packageName,
+                parentVersion: child.parent.version,
+                requesters: [...child.edgesIn].map(({ from }) => ({
+                  location: from.location,
+                  name: from.packageName,
+                  version: from.version,
+                })),
+              })
+            }
+          }
           await arb.loadActual({
             root: node,
             // don't transplant any sparse folders we created
@@ -1132,6 +1160,43 @@ module.exports = cls => class Reifier extends cls {
           for (const name of notTransplanted) {
             this.#bundleMissing.add(node.children.get(name))
           }
+          // Placement can hoist a dependency beside its consumer, so the
+          // filesystem parent need not declare the dependency. A requester
+          // may itself be a restored package: repeat only while making progress.
+          let restored
+          do {
+            restored = false
+            for (const item of supplemental) {
+              const { child, parentLoc, parentName, parentVersion, requesters } = item
+              if (this.#bundleMissing.has(child)) {
+                continue
+              }
+              const parent = this.idealTree.inventory.get(parentLoc)
+              if (!parent || parent.packageName !== parentName || parent.version !== parentVersion) {
+                continue
+              }
+              const actual = parent.children.get(child.name)
+              if (actual && actual !== child) {
+                continue
+              }
+              const needed = requesters.some(({ location, name, version }) => {
+                const requester = this.idealTree.inventory.get(location)
+                if (!requester || requester.packageName !== name || requester.version !== version) {
+                  return false
+                }
+                const edge = requester.edgesOut.get(child.name)
+                return edge && child.satisfies(edge)
+              })
+              if (!needed) {
+                continue
+              }
+              if (!actual) {
+                child.parent = parent
+              }
+              this.#bundleMissing.add(child)
+              restored = true
+            }
+          } while (restored)
         })))
     // move onto the next level of bundled items
       .then(() => this[_loadBundlesAndUpdateTrees](depth + 1, bundlesByDepth))

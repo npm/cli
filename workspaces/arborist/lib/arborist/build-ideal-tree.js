@@ -4,6 +4,8 @@ const PackageJson = require('@npmcli/package-json')
 const npa = require('npm-package-arg')
 const pacote = require('pacote')
 const cacache = require('cacache')
+const tar = require('tar')
+const { pipeline } = require('node:stream/promises')
 const {
   isRegistryResolvedTarball,
   registryResolved,
@@ -38,6 +40,35 @@ const { defaultLockfileVersion } = Shrinkwrap
 const Node = require('../node.js')
 const Link = require('../link.js')
 
+// The full extraction happens during reify. The resolver only needs
+// manifests at the package root and in nested node_modules directories.
+const bundleMetadata = (name, entry) => {
+  if (entry.type !== 'File' && entry.type !== 'OldFile') {
+    return false
+  }
+  const parts = name.replace(/^\.\//, '').split('/')
+  const manifest = parts.pop()
+  if (!['package.json', 'npm-shrinkwrap.json'].includes(manifest)) {
+    return false
+  }
+  for (let i = 1; i < parts.length;) {
+    if (parts[i++] !== 'node_modules') {
+      return false
+    }
+    const component = parts[i++]
+    if (!component || component === '.' || component === '..') {
+      return false
+    }
+    if (component.startsWith('@')) {
+      const scoped = parts[i++]
+      if (!scoped || scoped === '.' || scoped === '..') {
+        return false
+      }
+    }
+  }
+  return parts.length > 0
+}
+
 // Maps a parsed spec.type to the corresponding allow-* arborist option name.
 // Hoisted to module scope so #checkAllow doesn't re-allocate it per call.
 const ALLOW_OPTION_FOR_TYPE = {
@@ -57,6 +88,7 @@ const resetDepFlags = require('../reset-dep-flags.js')
 const _updateAll = Symbol.for('updateAll')
 const _flagsSuspect = Symbol.for('flagsSuspect')
 const _setWorkspaces = Symbol.for('setWorkspaces')
+const _readRegistryBundleMetadata = Symbol.for('readRegistryBundleMetadata')
 const _updateNames = Symbol.for('updateNames')
 const _resolvedAdd = Symbol.for('resolvedAdd')
 const _rpcache = Symbol.for('realpathCache')
@@ -95,6 +127,7 @@ class DepsQueue {
 
 module.exports = cls => class IdealTreeBuilder extends cls {
   #complete
+  #readRegistryBundleMetadata
   #currentDep = null
   #depsQueue = new DepsQueue()
   #depsSeen = new Set()
@@ -382,6 +415,7 @@ module.exports = cls => class IdealTreeBuilder extends cls {
     }
 
     this.#complete = !!options.complete
+    this.#readRegistryBundleMetadata = !!options[_readRegistryBundleMetadata]
     this.#preferDedupe = !!options.preferDedupe
 
     // validates list of update names, they must
@@ -499,7 +533,8 @@ module.exports = cls => class IdealTreeBuilder extends cls {
           getChildren: (node) => {
             const children = []
             for (const edge of node.edgesOut.values()) {
-              children.push(edge.to)
+              // Workspace links have no dependency edges of their own.
+              children.push(edge.to?.isWorkspace ? edge.to.target : edge.to)
             }
             return children
           },
@@ -1027,39 +1062,68 @@ This is a one-time fix-up, please be patient...
     this.#currentDep = node
     time.start(`idealTree:${node.location || '#root'}`)
 
-    // if we're loading a _complete_ ideal tree, for a --package-lock-only
-    // installation for example, we have to crack open the tarball and
-    // look inside if it has bundle deps.  note that this is
-    // not necessary during a reification, because we just update the
-    // ideal tree by reading bundles in place.
-    // Don't bother if the node is from the actual tree and hasn't
-    // been resolved, because we can't fetch it anyway, could be anything!
-    const crackOpen = this.#complete &&
-      node !== this.idealTree &&
-      node.resolved &&
-      hasBundle &&
-      !node.inert
-    if (crackOpen) {
+    // A fresh registry bundle can contain a dependency whose own dependencies
+    // are missing or incompatible. Read its manifests before saving the tree
+    // so those edges get resolved, not discovered for the first time by ci.
+    const readBundle = hasBundle && node !== this.idealTree && node.resolved && !node.inert
+    const isRegistry = readBundle && isRegistryResolvedTarball(node, this.options)
+    // Linked installs use a separate layout builder that doesn't yet place
+    // individually resolved descendants of embedded packages in the store.
+    const canResolveBundleGraph = this.options.installStrategy !== 'linked'
+    const needsBundleGraph = this.#readRegistryBundleMetadata &&
+      canResolveBundleGraph && isRegistry && node.integrity &&
+      this.options.usePackageLock && !this.options.global && this.options.save !== false &&
+      !this.options.dryRun && !node.children.size
+    if (readBundle && (this.#complete || needsBundleGraph)) {
       const Arborist = this.constructor
       const opt = { ...this.options }
       await cacache.tmp.withTmp(this.cache, opt, async path => {
-        const isRegistry = isRegistryResolvedTarball(node, this.options)
         const resolved = registryResolved(node.resolved, this.options)
 
-        await pacote.extract(resolved, path, {
+        const fetchOptions = {
           ...opt,
           Arborist,
+          ignoreScripts: true,
           resolved,
           integrity: node.integrity,
           // pacote treats tarball URLs as remote, so allowRemote can reject registry tarballs.
           // Override only when isRegistryResolvedTarball proves the effective URL is registry-mediated.
           // Do not let pacote replace the checked URL again.
           ...(isRegistry ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
-        })
+        }
+        const metadataOnly = !this.#complete
+        try {
+          if (metadataOnly) {
+            await pacote.tarball.stream(resolved, stream => pipeline(stream, tar.x({
+              cwd: path,
+              strip: 1,
+              filter: bundleMetadata,
+              noChmod: true,
+              noMtime: true,
+              preserveOwner: false,
+            })), fetchOptions)
+          } else {
+            await pacote.extract(resolved, path, fetchOptions)
+          }
+        } catch (er) {
+          if (this.#complete) {
+            throw er
+          }
+          // The same fetch used to happen during reify. Don't turn a
+          // failed optional bundle into a fatal dependency resolution.
+          node.errors.push(er)
+          this.#loadFailures.add(node)
+          return
+        }
 
-        await new Arborist({ ...this.options, path })
-          .loadActual({ root: node, ignoreMissing: true })
+        await new Arborist({ ...this.options, path, ignoreExtension: true })
+          .loadActual({ root: node, ignoreMissing: true, forceActual: !!metadataOnly })
       })
+      if (canResolveBundleGraph && !this.#loadFailures.has(node)) {
+        for (const child of node.children.values()) {
+          this.#depsQueue.push(child)
+        }
+      }
     }
 
     // if any deps are missing or invalid, then we fetch the manifest for
