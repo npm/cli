@@ -2405,7 +2405,11 @@ const definitions = {
     `,
     flatten (key, obj, flatOptions) {
       flatOptions.search = flatOptions.search || { limit: 20 }
-      flatOptions.search.exclude = obj[key].toLowerCase()
+      // Do not lowercase here: an exclude entry can be a regex, and
+      // lowercasing would change its meaning, for example turning
+      // a non-whitespace class into a whitespace class. Matching is
+      // case-insensitive where the patterns are applied.
+      flatOptions.search.exclude = obj[key]
     },
   }),
   searchlimit: new Definition('searchlimit', {

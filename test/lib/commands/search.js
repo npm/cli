@@ -300,5 +300,61 @@ t.test('search', t => {
     await npm.exec('search', ['libnpm'])
     t.matchSnapshot(joinedOutput(), 'results should not have libnpmversion')
   })
+
+  t.test('exclude regex is case-insensitive', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t, { config: { searchexclude: '/VERSION/' } })
+    const registry = new MockRegistry({
+      tap: t,
+      registry: npm.config.get('registry'),
+    })
+
+    registry.search({ results: libnpmsearchResultFixture })
+    await npm.exec('search', ['libnpm'])
+    t.notMatch(joinedOutput(), 'libnpmversion', 'uppercase regex still excludes')
+  })
+
+  t.test('exclude regex character classes keep their meaning', async t => {
+    // A non-digit class matches every result name. Lowercasing the
+    // pattern before use would turn it into a digit class, which
+    // matches none of these names, so nothing would be excluded.
+    const { npm, joinedOutput } = await loadMockNpm(t, { config: { searchexclude: '/\\D/' } })
+    const registry = new MockRegistry({
+      tap: t,
+      registry: npm.config.get('registry'),
+    })
+
+    registry.search({ results: libnpmsearchResultFixture })
+    await npm.exec('search', ['libnpm'])
+    t.match(joinedOutput(), 'No matches found', 'all results are excluded')
+  })
+
+  t.test('keywords given as a comma-separated string', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t)
+    const registry = new MockRegistry({
+      tap: t,
+      registry: npm.config.get('registry'),
+    })
+
+    registry.search({
+      results: [{
+        name: 'foo',
+        scope: 'unscoped',
+        version: '1.0.0',
+        description: '',
+        keywords: 'alpha, beta, gamma',
+        date: null,
+        publisher: { username: 'foo', email: 'foo@npmjs.com' },
+        maintainers: [
+          { username: 'foo', email: 'foo@npmjs.com' },
+        ],
+      }],
+    })
+    await npm.exec('search', ['foo'])
+    t.match(
+      joinedOutput(),
+      'Keywords: alpha beta gamma',
+      'every comma separator is removed, not just the first'
+    )
+  })
   t.end()
 })
