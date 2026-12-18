@@ -123,6 +123,50 @@ t.test('non-file entries like symlinks are skipped', async t => {
   t.notMatch(diff, 'link.js', 'symlink entry is skipped')
 })
 
+t.test('changed binary file is an error, not a corrupt patch', async t => {
+  const dir = t.testdir({
+    orig: { 'b.bin': Buffer.from([0, 1, 2, 0xff, 0xfe]) },
+    edit: { 'b.bin': Buffer.from([0, 1, 3, 0xff, 0xfd]) },
+  })
+  await t.rejects(
+    diffDirs(resolve(dir, 'orig'), resolve(dir, 'edit')),
+    { code: 'EPATCHBINARY' },
+    'invalid UTF-8 in a changed file rejects'
+  )
+})
+
+t.test('added or deleted binary file is an error', async t => {
+  const added = t.testdir({
+    orig: {},
+    edit: { 'b.bin': Buffer.from([0xff, 0xfe]) },
+  })
+  await t.rejects(
+    diffDirs(resolve(added, 'orig'), resolve(added, 'edit')),
+    { code: 'EPATCHBINARY' },
+    'added binary file rejects'
+  )
+
+  const deleted = t.testdir({
+    orig: { 'b.bin': Buffer.from([0xff, 0xfe]) },
+    edit: {},
+  })
+  await t.rejects(
+    diffDirs(resolve(deleted, 'orig'), resolve(deleted, 'edit')),
+    { code: 'EPATCHBINARY' },
+    'deleted binary file rejects'
+  )
+})
+
+t.test('unchanged binary file does not block a text patch', async t => {
+  const dir = t.testdir({
+    orig: { 'b.bin': Buffer.from([0xff, 0xfe]), 'index.js': 'a\n' },
+    edit: { 'b.bin': Buffer.from([0xff, 0xfe]), 'index.js': 'b\n' },
+  })
+  const { diff } = await diffDirs(resolve(dir, 'orig'), resolve(dir, 'edit'))
+  t.match(diff, 'index.js', 'text change is captured')
+  t.notMatch(diff, 'b.bin', 'unchanged binary file is not in the diff')
+})
+
 t.test('round-trip: applying the diff reproduces the edited tree', async t => {
   const dir = t.testdir({
     orig: {
