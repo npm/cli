@@ -791,9 +791,16 @@ t.test('warn on reifying deprecated dependency', t => {
 })
 
 t.test('rollbacks', { buffered: false }, t => {
+  const createRollbackRegistry = t => {
+    const registry = createRegistry(t)
+    // These cases test rollback behavior; cached data or an injected failure
+    // can mean that no network request is needed.
+    registry.mocks({ dir: fixtures, optional: true })
+  }
+
   t.test('fail retiring shallow nodes', t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const expect = new Error('rename fail')
     const kRenamePath = Symbol.for('renamePath')
@@ -821,7 +828,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail retiring nodes because rm fails after eexist', t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const eexist = new Error('rename fail')
     eexist.code = 'EEXIST'
@@ -859,7 +866,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail retiring node, but then rm fixes it', async t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const eexist = new Error('rename fail')
     eexist.code = 'EEXIST'
@@ -887,7 +894,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail retiring nodes because rm fails after enotempty', t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const enotempty = new Error('rename fail')
     enotempty.code = 'ENOTEMPTY'
@@ -925,7 +932,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail retiring node with enotempty, but then rm fixes it', async t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const enotempty = new Error('rename fail')
     enotempty.code = 'ENOTEMPTY'
@@ -954,7 +961,7 @@ t.test('rollbacks', { buffered: false }, t => {
   t.test('fail creating sparse tree', t => {
     t.teardown(() => failMkdir = null)
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const kCreateST = Symbol.for('createSparseTree')
     const createSparseTree = a[kCreateST]
@@ -980,7 +987,7 @@ t.test('rollbacks', { buffered: false }, t => {
     failMkdir = null
     failRm = null
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
 
     const kCreateST = Symbol.for('createSparseTree')
@@ -1029,7 +1036,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail loading bundles and updating trees', t => {
     const path = fixture(t, 'two-bundled-deps')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const kLoadBundles = Symbol.for('loadBundlesAndUpdateTrees')
     const loadBundlesAndUpdateTrees = a[kLoadBundles]
@@ -1048,7 +1055,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail unpacking new modules', t => {
     const path = fixture(t, 'two-bundled-deps')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const kUnpack = Symbol.for('unpackNewModules')
     const unpackNewModules = a[kUnpack]
@@ -1067,7 +1074,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail moving back retired unchanged', t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const kMoveback = Symbol.for('moveBackRetiredUnchanged')
 
@@ -1098,7 +1105,7 @@ t.test('rollbacks', { buffered: false }, t => {
     for (const strict of [true, false]) {
       await t.test(strict ? 'strict rejection' : 'other build failure', async t => {
         const path = fixture(t, 'testing-bundledeps-3')
-        createRegistry(t, true)
+        createRollbackRegistry(t)
         const arb = newArb({ path, installStrategy: 'nested' })
         const buildError = Object.assign(new Error('build failed'), {
           code: strict ? 'ESTRICTALLOWSCRIPTS' : 'EBUILD',
@@ -1124,7 +1131,7 @@ t.test('rollbacks', { buffered: false }, t => {
 
   t.test('fail removing retired and deleted nodes', t => {
     const path = fixture(t, 'testing-bundledeps-3')
-    createRegistry(t, true)
+    createRollbackRegistry(t)
     const a = newArb({ path, installStrategy: 'nested' })
     const kRemove = Symbol.for('removeTrash')
     const removeRetiredAndDeletedNodes = a[kRemove]

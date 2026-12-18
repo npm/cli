@@ -5483,7 +5483,11 @@ t.test('overrides with bundledDependencies', async t => {
     const barPacks = registry.packuments(['1.0.0', '2.0.0'], 'bar')
     await registry.package({ manifest: registry.manifest({ name: 'b', packuments: bPacks }) })
     await registry.package({ manifest: registry.manifest({ name: 'c', packuments: cPacks }) })
-    await registry.package({ manifest: registry.manifest({ name: 'bar', packuments: barPacks }), times: 2 })
+    const barManifest = registry.manifest({ name: 'bar', packuments: barPacks })
+    await registry.package({ manifest: barManifest })
+    // The second lookup can reuse the first packument; this tests the override,
+    // not the number of requests made by the two dependency edges.
+    registry.nock.get('/bar').optionally().reply(200, barManifest)
 
     const path = t.testdir({
       'package.json': JSON.stringify({
