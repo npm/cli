@@ -2,8 +2,8 @@
 // See RFC: https://github.com/npm/rfcs/pull/903
 // This module discovers and hashes the root extension file, loads its `transformManifest` export, and applies it to a deeply isolated manifest copy, returning an extended manifest plus minimal provenance.
 // It never mutates the input manifest or any shared cache object.
-const { resolve, sep } = require('node:path')
-const { readFileSync, existsSync } = require('node:fs')
+const { resolve, relative, isAbsolute, sep } = require('node:path')
+const { readFileSync, existsSync, realpathSync } = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const { isDeepStrictEqual } = require('node:util')
 const { log } = require('proc-log')
@@ -21,10 +21,16 @@ const FORMATS = [
 const err = (message, code, extra = {}) =>
   Object.assign(new Error(message), { code, ...extra })
 
-// Read a file's bytes, or null when it does not exist.
-const readBytes = path => {
+// True when `target` is equal to `base` or resolves outside `base`.
+const isOutside = (base, target) => {
+  const rel = relative(base, target)
+  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+// Resolve a path's real target on disk, returning null when it does not exist.
+const resolveReal = path => {
   try {
-    return readFileSync(path)
+    return realpathSync(path)
   } catch (e) {
     if (e.code === 'ENOENT') {
       return null
@@ -37,24 +43,39 @@ const readBytes = path => {
 // A configured `extension-file` wins over default discovery; it must resolve inside the project root and use a `.mjs` or `.cjs` extension.
 // When both default files exist npm fails rather than choosing one implicitly.
 const discover = (root, extensionFile) => {
+  const rootDir = resolve(root)
   if (extensionFile) {
-    const path = resolve(root, extensionFile)
-    if (path !== root && !path.startsWith(root + sep)) {
+    const path = resolve(rootDir, extensionFile)
+    if (isOutside(rootDir, path)) {
       throw err(`extension-file "${extensionFile}" must resolve inside the project root`, 'ENPMEXTENSIONPATH')
     }
     const format = FORMATS.find(f => path.endsWith(`.${f.ext}`))?.ext
     if (!format) {
       throw err(`extension-file "${extensionFile}" must use a .mjs or .cjs extension`, 'ENPMEXTENSIONPATH')
     }
-    const bytes = readBytes(path)
-    if (bytes === null) {
+    const realPath = resolveReal(path)
+    if (realPath === null) {
       throw err(`extension-file "${extensionFile}" was not found`, 'ENPMEXTENSIONPATH')
     }
-    return { path, format, bytes }
+    if (isOutside(realpathSync(rootDir), realPath)) {
+      throw err(`extension-file "${extensionFile}" must resolve inside the project root`, 'ENPMEXTENSIONPATH')
+    }
+    return { path, format, bytes: readFileSync(realPath) }
   }
-  const found = FORMATS
-    .map(f => ({ path: resolve(root, f.file), format: f.ext, bytes: readBytes(resolve(root, f.file)) }))
-    .filter(f => f.bytes !== null)
+  const found = []
+  let realRoot = null
+  for (const f of FORMATS) {
+    const path = resolve(rootDir, f.file)
+    const realPath = resolveReal(path)
+    if (realPath === null) {
+      continue
+    }
+    realRoot = realRoot || realpathSync(rootDir)
+    if (isOutside(realRoot, realPath)) {
+      throw err(`${f.file} must resolve inside the project root`, 'ENPMEXTENSIONPATH')
+    }
+    found.push({ path, format: f.ext, bytes: readFileSync(realPath) })
+  }
   if (found.length > 1) {
     throw err('found both .npm-extension.mjs and .npm-extension.cjs; keep only one', 'ENPMEXTENSIONDUP')
   }
