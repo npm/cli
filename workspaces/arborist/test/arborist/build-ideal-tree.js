@@ -5014,6 +5014,54 @@ t.test('skip invalid peerOptional edges when save=false and not mutating (#8726)
     'shared stays at 1.1.0 - peerOptional mismatch is not treated as a problem')
 })
 
+t.test('recalculate dep flags after pruning an optional peer', async t => {
+  createRegistry(t, false)
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'prune-optional-peer',
+      version: '1.0.0',
+      dependencies: { ws: '8.18.3' },
+      devDependencies: { 'node-gyp-build': '4.8.4' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'prune-optional-peer',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'prune-optional-peer',
+          version: '1.0.0',
+          dependencies: { bufferutil: '4.0.9', ws: '8.18.3' },
+          devDependencies: { 'node-gyp-build': '4.8.4' },
+        },
+        'node_modules/bufferutil': {
+          version: '4.0.9',
+          resolved: 'https://registry.npmjs.org/bufferutil/-/bufferutil-4.0.9.tgz',
+          dependencies: { 'node-gyp-build': '^4.3.0' },
+        },
+        'node_modules/node-gyp-build': {
+          version: '4.8.4',
+          resolved: 'https://registry.npmjs.org/node-gyp-build/-/node-gyp-build-4.8.4.tgz',
+        },
+        'node_modules/ws': {
+          version: '8.18.3',
+          resolved: 'https://registry.npmjs.org/ws/-/ws-8.18.3.tgz',
+          peerDependencies: { bufferutil: '^4.0.1' },
+          peerDependenciesMeta: { bufferutil: { optional: true } },
+        },
+      },
+    }),
+  })
+
+  const tree = await buildIdeal(path)
+  t.notOk(tree.children.get('bufferutil'), 'bufferutil is pruned')
+  const ngb = tree.children.get('node-gyp-build')
+  t.equal(ngb.dev, true, 'node-gyp-build is dev')
+  t.equal(ngb.devOptional, false, 'node-gyp-build is not devOptional')
+})
+
 t.test('save=false non-mutating build ignores invalid peerOptional problem edges', async t => {
   const registry = createRegistry(t, false)
 

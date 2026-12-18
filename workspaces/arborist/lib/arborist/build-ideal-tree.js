@@ -1822,18 +1822,24 @@ This is a one-time fix-up, please be patient...
     // otherwise, don't bother.
     const needPrune = metaFromDisk && (mutateTree || flagsSuspect)
     if (this.#prune && needPrune) {
-      this.#idealTreePrune()
+      if (this.#idealTreePrune()) {
+        resetDepFlags(this.idealTree)
+        calcDepFlags(this.idealTree)
+      }
     }
 
     timeEnd()
   }
 
   #idealTreePrune () {
+    let pruned = false
     for (const node of this.idealTree.inventory.values()) {
       if (node.extraneous) {
         node.parent = null
+        pruned = true
       }
     }
+    return pruned
   }
 
   #pruneFailedOptional () {
