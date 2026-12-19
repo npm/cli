@@ -770,6 +770,11 @@ module.exports = cls => class Reifier extends cls {
       })
       await pacote.extract(res, node.path, {
         ...this.options,
+        // A dependency is never the root project, so its own
+        // .npm-extension must not run while it is being packed for
+        // extraction (e.g. a file: folder with install-links=true).
+        // Only the root project's extension may run.
+        ignoreExtension: true,
         resolved,
         integrity: node.integrity,
         // A node counts as "root" for allow-* enforcement if it satisfies at least one valid dependency edge declared by the project root or a workspace.
