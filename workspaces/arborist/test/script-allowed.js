@@ -1131,3 +1131,41 @@ t.test('registry — link target with disagreeing link names fails closed', t =>
   t.equal(isScriptAllowed(target, { sharp: true }), null)
   t.end()
 })
+
+t.test('percent-encoded scoped tarball URL preserves scope identity and resists confusion', t => {
+  for (const resolved of [
+    'https://registry.npmjs.org/%40evil%2Fcanvas/-/canvas-2.11.0.tgz',
+    'https://registry.npmjs.org/%40evil/canvas/-/canvas-2.11.0.tgz',
+    'https://registry.npmjs.org/%40evil%2Fcanvas/-/canvas-2.11.0.tgz?sig=abc',
+    'HTTPS://registry.npmjs.org/%40evil%2Fcanvas/-/canvas-2.11.0.tgz',
+  ]) {
+    const scoped = {
+      name: '@evil/canvas',
+      packageName: '@evil/canvas',
+      version: '2.11.0',
+      resolved,
+      location: 'node_modules/@evil/canvas',
+      isRegistryDependency: true,
+    }
+    t.equal(isScriptAllowed(scoped, { 'canvas@2.11.0': true }), null,
+      `unscoped pin does not match ${resolved}`)
+    t.equal(isScriptAllowed(scoped, { canvas: true }), null,
+      `unscoped name does not match ${resolved}`)
+    t.equal(isScriptAllowed(scoped, { canvas: true, '@evil/canvas': false }), false,
+      `scoped deny blocks ${resolved}`)
+    t.equal(isScriptAllowed(scoped, { '@evil/canvas@2.11.0': true }), true,
+      `scoped pin matches ${resolved}`)
+  }
+
+  const malformed = {
+    name: 'canvas',
+    packageName: 'canvas',
+    version: '2.11.0',
+    resolved: 'https://[::1/canvas/-/canvas-2.11.0.tgz',
+    location: 'node_modules/canvas',
+    isRegistryDependency: true,
+  }
+  t.equal(isScriptAllowed(malformed, { 'canvas@2.11.0': true }), null,
+    'malformed resolved URL fails closed without throwing')
+  t.end()
+})
