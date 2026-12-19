@@ -11,11 +11,11 @@ description: Manages your package.json
 ### Description
 
 A command that automates the management of `package.json` files.
-`npm pkg` provide 3 different sub commands that allow you to modify or retrieve values for given object keys in your `package.json`.
+`npm pkg` provides four subcommands: `get`, `set`, `delete`, and `fix`.
 
 The syntax to retrieve and set fields is a dot separated representation of the nested object properties to be found within your `package.json`, it's the same notation used in [`npm view`](/commands/npm-view) to retrieve information from the registry manifest, below you can find more examples on how to use it.
 
-Returned values are always in **json** format.
+`npm pkg get` prints human-readable output by default. Use `npm pkg get --json` for machine-readable JSON.
 
 * `npm pkg get <field>`
 
@@ -130,10 +130,10 @@ For example, setting a `funding` value across all configured workspaces of a pro
 npm pkg set funding=https://example.com --ws
 ```
 
-When using `npm pkg get` to retrieve info from your configured workspaces, the returned result will be in a json format in which top level keys are the names of each workspace, the values of these keys will be the result values returned from each of the configured workspaces, e.g:
+With `--json`, workspace names are the top-level keys and each value contains that workspace's requested fields. For example:
 
 ```
-npm pkg get name version --ws
+npm pkg get name version --ws --json
 {
   "a": {
     "name": "a",
