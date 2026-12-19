@@ -449,6 +449,46 @@ t.test('config set invalid key logs warning', async t => {
   )
 })
 
+t.test('config set omits invalid values without losing other changes', async t => {
+  const { npm, home } = await loadMockNpm(t, {
+    homeDir: { '.npmrc': 'fetch-retries=3' },
+  })
+
+  await npm.exec('config', [
+    'set', 'fetch-retries=abc', 'fetch-timeout=oops', 'omit=unknown', 'progress=false',
+  ])
+
+  const rc = ini.parse(await fs.readFile(join(home, '.npmrc'), 'utf8'))
+  t.equal(rc['fetch-retries'], '3', 'keeps the previous value')
+  t.equal(npm.config.get('fetch-retries', 'user'), 3, 'keeps the parsed value')
+  t.notOk(Object.hasOwn(rc, 'fetch-timeout'), 'does not save a new invalid value')
+  t.notOk(Object.hasOwn(rc, 'omit'), 'does not save an invalid list entry')
+  t.equal(rc.progress, false, 'saves valid changes')
+})
+
+t.test('config set leaves the file untouched if all values are rejected', async t => {
+  const contents = '; keep this comment\n'
+  const { npm, home } = await loadMockNpm(t, {
+    homeDir: { '.npmrc': contents },
+  })
+
+  await npm.exec('config', ['set', 'fetch-retries=abc'])
+
+  t.equal(await fs.readFile(join(home, '.npmrc'), 'utf8'), contents)
+})
+
+t.test('config set can repair multiple invalid values in one command', async t => {
+  const { npm, home } = await loadMockNpm(t, {
+    homeDir: { '.npmrc': 'fetch-retries=abc\nfetch-timeout=oops' },
+  })
+
+  await npm.exec('config', ['set', 'fetch-retries=0', 'fetch-timeout=5000'])
+
+  const rc = ini.parse(await fs.readFile(join(home, '.npmrc'), 'utf8'))
+  t.equal(rc['fetch-retries'], '0')
+  t.equal(rc['fetch-timeout'], '5000')
+})
+
 t.test('config set key=value --location=global', async t => {
   const { npm, globalPrefix } = await loadMockNpm(t, {
     globalPrefixDir: {
