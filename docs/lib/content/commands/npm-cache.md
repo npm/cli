@@ -48,7 +48,9 @@ This directory is primarily accessed through `pacote`, the library responsible f
 
 All data that passes through the cache is fully verified for integrity on both insertion and extraction.
 Cache corruption will either trigger an error, or signal to `pacote` that the data must be refetched, which it will do automatically.
-For this reason, it should never be necessary to clear the cache for any reason other than reclaiming disk space, thus why `clean` now requires `--force` to run.
+For this reason, clearing the entire cache should only be necessary to reclaim disk space.
+Use `npm cache clean --force` to delete the entire cache, or `npm cache clean <key>` to delete a specific entry.
+Only deleting the entire cache requires `--force`. Use `npm cache ls` to find a cache key.
 
 There is currently no method exposed through npm to inspect or directly manage the contents of this cache.
 In order to access it, `cacache` must be used directly.
