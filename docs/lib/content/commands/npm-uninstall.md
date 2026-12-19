@@ -22,7 +22,8 @@ Further, if you have a `package-lock.json`, npm will update that file as well.
 `--save` or `-S` will tell npm to remove the package from your `package.json` and `package-lock.json` files.
 This is the default, but you may need to use this if you have for instance `save=false` in your `npmrc` file
 
-In global mode (ie, with `-g` or `--global` appended to the command), it uninstalls the current package context as a global package.
+In global mode (`-g` or `--global`), npm removes the named packages from the global installation.
+If you omit the package name, npm reads it from the current package's `package.json`.
 `--no-save` is ignored in this case.
 
 Scope is optional and follows the usual rules for [`scope`](/using-npm/scope).
