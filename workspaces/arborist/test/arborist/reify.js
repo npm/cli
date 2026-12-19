@@ -3249,6 +3249,64 @@ t.test('installLinks', (t) => {
     t.ok(installedB.isDirectory(), 'a/node_modules/b is a directory')
   })
 
+  t.test('when true, dependency .npm-extension does not run', async (t) => {
+    const path = t.testdir({
+      a: {
+        'package.json': JSON.stringify({
+          name: 'a',
+          version: '1.0.0',
+          dependencies: {
+            b: 'file:../b',
+          },
+        }),
+      },
+      b: {
+        'package.json': JSON.stringify({
+          name: 'b',
+          version: '1.0.0',
+        }),
+        '.npm-extension.cjs': `
+          const fs = require('node:fs')
+          const path = require('node:path')
+          fs.writeFileSync(path.join(__dirname, 'extension-ran.txt'), 'yes')
+          module.exports.transformManifest = manifest => manifest
+        `,
+      },
+    })
+
+    createRegistry(t, false)
+    // Capture the options Arborist hands to pacote.extract: packing a
+    // dependency must ignore that dependency's own .npm-extension.
+    const Pacote = require('pacote')
+    const extractOpts = []
+    const MockArborist = t.mock('../../lib/arborist', {
+      ...mocks,
+      pacote: {
+        ...Pacote,
+        extract: async (uri, dir, opts) => {
+          extractOpts.push(opts)
+          return Pacote.extract(uri, dir, opts)
+        },
+      },
+    })
+    await new MockArborist({
+      path: resolve(path, 'a'),
+      cache: resolve(path, 'a'),
+      audit: false,
+      installLinks: true,
+    }).reify()
+
+    t.ok(extractOpts.length > 0, 'pacote.extract was called')
+    t.ok(
+      extractOpts.every(opts => opts.ignoreExtension === true),
+      'dependency extraction ignores the dependency .npm-extension'
+    )
+    // Note: whether the marker file appears also depends on the bundled
+    // pacote forwarding ignoreExtension to the Arborist it uses to pack
+    // directories (npm/pacote#536), so assert on the option Arborist
+    // passes rather than on the marker.
+  })
+
   t.test('when false, symlinks', async (t) => {
     const path = t.testdir({
       a: {
