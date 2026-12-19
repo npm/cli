@@ -119,8 +119,13 @@ t.test('allowRemote carve-out for registry-mediated tarballs', async t => {
 
   t.test('registry-typed _from refuses a non-url _resolved', async t => {
     // pacote would re-parse a file: or directory value as a directory spec and
-    // run that directory's prepare script
-    for (const _resolved of ['file:node_modules/evil/pkg', resolve('node_modules/evil/pkg')]) {
+    // run that directory's prepare script. a windows absolute path still parses
+    // as a url whose protocol is the drive letter, a bare relative path does not parse
+    for (const _resolved of [
+      'file:node_modules/evil/pkg',
+      resolve('node_modules/evil/pkg'),
+      'node_modules/evil/pkg',
+    ]) {
       await t.rejects(
         tarball({ _from: 'evil@1.0.1', _resolved }, {}),
         { code: 'EINVALIDTARBALL' },

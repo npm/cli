@@ -193,9 +193,12 @@ t.test('refuses a registry manifest whose dist.tarball is not a url', async t =>
   process.chdir(testDir)
   t.teardown(() => process.chdir(cwd))
 
+  // a windows absolute path still parses as a url whose protocol is the drive
+  // letter, a bare relative path does not parse at all
   const tarballs = {
     evil: 'file:node_modules/evil/pkg',
     'evil-abs': path.join(testDir, 'node_modules/evil/pkg'),
+    'evil-rel': 'node_modules/evil/pkg',
   }
   for (const [name, tarball] of Object.entries(tarballs)) {
     const srv = tnock(t, REG)
