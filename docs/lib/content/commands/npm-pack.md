@@ -14,7 +14,9 @@ description: Create a tarball from a package
 
 ### Description
 
-For anything that's installable (that is, a package folder, tarball, tarball url, git url, name@tag, name@version, name, or scoped name), this command will fetch it to the cache, copy the tarball to the current working directory as `<name>-<version>.tgz`, and then write the filenames out to stdout.
+For anything that's installable (that is, a package folder, tarball, tarball url, git url, name@tag, name@version, name, or scoped name), this command will fetch it to the cache, and write a tarball named `<name>-<version>.tgz`. The tarball goes in the current working directory by default. Use `--pack-destination <path>` to write it somewhere else.
+
+By default, npm prints the filenames to stdout. With `--json`, it prints a JSON result instead.
 
 If the same package is specified multiple times, then the file will be overwritten the second time.
 
