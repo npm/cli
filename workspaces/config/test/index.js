@@ -2165,6 +2165,8 @@ t.test('before and min-release-age', async t => {
   // Simple gut check to make sure we didn't do + instead of -
   t.ok(config.flat.before < Date.now(), 'before date is in the past not the future')
   t.equal(config.get('min-release-age'), 30, 'min-release-age config remains readable after flattening')
+  t.equal(config.env.npm_config_min_release_age, '30')
+  t.equal(config.env.npm_config_before, undefined, 'the derived date is not exported')
 })
 
 // Regression test for https://github.com/npm/cli/issues/9291
@@ -2188,6 +2190,8 @@ t.test('min-release-age in npmrc coexists with --before from CLI (pacote spawn)'
     flatten,
   })
   await t.resolves(config.load(), 'loads without crashing on previously exclusive options')
+  t.equal(config.env.npm_config_before, '2024-01-15T00:00:00.000Z')
+  t.equal(config.env.npm_config_min_release_age, undefined, 'keep npmrc settings in their source')
   // CLI is the highest-priority source, so its `before` overrides whatever
   // `min-release-age` in the npmrc would have produced.
   t.equal(
@@ -2245,6 +2249,8 @@ t.test('within a single source, before wins over min-release-age', async t => {
     '2020-01-01T00:00:00.000Z',
     'explicit --before wins over --min-release-age in the same source'
   )
+  t.equal(config.env.npm_config_before, '2020-01-01T00:00:00.000Z')
+  t.equal(config.env.npm_config_min_release_age, '1')
 })
 
 t.test('min-release-age=0 does not set a before filter', async t => {
@@ -2299,6 +2305,27 @@ t.test('CLI --min-release-age=0 clears a lower-priority npmrc before', async t =
   })
   await config.load()
   t.equal(config.flat.before, null, 'CLI 0 clears the npmrc-set before')
+  t.equal(config.env.npm_config_min_release_age, '0')
+  t.equal(config.env.npm_config_before, undefined, 'do not promote the npmrc date over the CLI')
+})
+
+t.test('a nested npm keeps the CLI release age override of an inherited before', async t => {
+  const cwd = t.testdir()
+  const opts = { npmPath: __dirname, cwd, definitions, shorthands, flatten }
+  const parent = new Config({
+    ...opts,
+    env: { NPM_CONFIG_BEFORE: '2020-01-01' },
+    argv: [process.execPath, __filename, '--min-release-age=0'],
+  })
+  await parent.load()
+  const child = new Config({
+    ...opts,
+    env: { ...parent.env },
+    argv: [process.execPath, __filename],
+  })
+  await child.load()
+  t.equal(child.get('min-release-age'), 0)
+  t.equal(child.flat.before, null)
 })
 
 // Env source (`npm_config_*`) routes through the same flatten path as cli and npmrc; lock down its precedence behavior too.
