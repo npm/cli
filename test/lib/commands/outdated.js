@@ -441,6 +441,16 @@ t.test('should display outdated deps', async t => {
     t.equal(process.exitCode, 1)
     t.matchSnapshot(joinedOutput())
   })
+
+  await t.test('outdated reports a missing dependency by name', async t => {
+    const { outdated, joinedOutput } = await mockNpm(t, {
+      prefixDir: fixtures.local,
+    })
+    await outdated.exec(['theta'])
+    t.match(joinedOutput(), /theta\s+MISSING/)
+    t.notMatch(joinedOutput(), /^cat\s/m)
+    t.equal(process.exitCode, 1)
+  })
 })
 
 t.test('should return if no outdated deps', async t => {
@@ -620,6 +630,16 @@ t.test('workspaces', async t => {
 
   await t.test('should display missing deps when filtering by ws', t =>
     mockWorkspaces(t, { workspace: 'c', exitCode: 1 }))
+
+  await t.test('only reports the named missing dependency in the selected workspace', async t => {
+    const { outdated, joinedOutput } = await mockNpm(t, {
+      prefixDir: fixtures.workspaces,
+      config: { workspace: 'c', json: true },
+    })
+    await outdated.exec(['theta'])
+    t.match(JSON.parse(joinedOutput()), { theta: { dependent: 'c', wanted: '1.0.1' } })
+    t.equal(process.exitCode, 1)
+  })
 })
 
 t.test('aliases', async t => {
