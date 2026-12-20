@@ -27,6 +27,7 @@ const getManifest = async (spec, flatOptions) => {
   if (!manifests.has(spec.raw)) {
     const manifest = await pacote.manifest(spec, {
       ...flatOptions,
+      ignoreExtension: true,
       preferOnline: true,
       Arborist,
       _isRoot: true,
@@ -92,7 +93,7 @@ const missingFromTree = async ({ spec, tree, flatOptions, isNpxTree, shallow }) 
 // the path is a known-local directory, not a user-supplied dep, so
 // allow-directory must not gate this introspection
 const hasPkgBin = (path, cmd, flatOptions) =>
-  pacote.manifest(path, { ...flatOptions, allowDirectory: 'all' })
+  pacote.manifest(path, { ...flatOptions, allowDirectory: 'all', ignoreExtension: true })
     .then(manifest => manifest?.bin?.[cmd]).catch(() => null)
 
 const exec = async (opts) => {
@@ -140,6 +141,11 @@ const exec = async (opts) => {
   // Look in the local tree too
   pkgPaths.push(path)
 
+  // Keep npx cache install overrides isolated from flatOptions so self-execution
+  // does not mutate options passed to runScript, and never load .npm-extension
+  // during read-only tree scans or isolated npx cache installs.
+  const npxOptions = { ...flatOptions, ignoreExtension: true }
+
   let needPackageCommandSwap = (args.length > 0) && (packages.length === 0)
   // If they asked for a command w/o specifying a package, see if there is a
   // bin that directly matches that name:
@@ -152,9 +158,13 @@ const exec = async (opts) => {
       if (await hasPkgBin(p, args[0], flatOptions)) {
         // we have to install the local package into the npx cache so that its
         // bin links get set up
-        flatOptions.installLinks = false
-        // self-execution of a local bin, not a directory dep install
-        flatOptions.allowDirectory = 'all'
+        npxOptions.installLinks = false
+        // self-execution of a local bin is a root link in the npx cache;
+        // allow only the root edge when allow-directory=none so directory
+        // dependencies of the package stay gated
+        if (npxOptions.allowDirectory === 'none') {
+          npxOptions.allowDirectory = 'root'
+        }
         // args[0] will exist when the package is installed
         packages.push(p)
         yes = true
@@ -188,7 +198,7 @@ const exec = async (opts) => {
     }
   }
 
-  const localArb = new Arborist({ ...flatOptions, path })
+  const localArb = new Arborist({ ...flatOptions, ignoreExtension: true, path })
   const localTree = await localArb.loadActual()
 
   // Find anything that isn't installed locally
@@ -199,7 +209,7 @@ const exec = async (opts) => {
     const { manifest, node } = await missingFromTree({
       spec,
       tree: localTree,
-      flatOptions,
+      flatOptions: npxOptions,
     })
     if (manifest) {
       // Package does not exist in the local tree
@@ -224,7 +234,12 @@ const exec = async (opts) => {
 
     if (needInstall.length > 0 && globalPath) {
       // See if the package is installed globally. If it is, run the translated bin
-      const globalArb = new Arborist({ ...flatOptions, path: globalPath, global: true })
+      const globalArb = new Arborist({
+        ...flatOptions,
+        ignoreExtension: true,
+        path: globalPath,
+        global: true,
+      })
       const globalTree = await globalArb.loadActual().catch(() => {
         log.verbose(`Could not read global path ${globalPath}, ignoring`)
         return null
@@ -262,7 +277,7 @@ const exec = async (opts) => {
     const installDir = resolve(npxCache, hash)
     await mkdir(installDir, { recursive: true })
     const npxArb = new Arborist({
-      ...flatOptions,
+      ...npxOptions,
       // a missing package must actually be installed to the npx cache, so it can be run,
       // even when these are set: eg, a lifecycle script inherits npm_config_dry_run from `npm publish --dry-run`
       dryRun: false,
@@ -275,7 +290,7 @@ const exec = async (opts) => {
       const { manifest, node } = await missingFromTree({
         spec,
         tree: npxTree,
-        flatOptions,
+        flatOptions: npxOptions,
         isNpxTree: true,
       })
       if (manifest) {
@@ -320,9 +335,9 @@ const exec = async (opts) => {
       await withLock(lockPath, async () => {
         // Hard-fail before reify if --strict-allow-scripts is set and
         // any node has install scripts not covered by allowScripts.
-        await strictAllowScriptsPreflight(npxArb, { ...flatOptions, add })
+        await strictAllowScriptsPreflight(npxArb, { ...npxOptions, add })
         await npxArb.reify({
-          ...flatOptions,
+          ...npxOptions,
           save: true,
           add,
         })
