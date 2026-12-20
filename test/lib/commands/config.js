@@ -126,7 +126,7 @@ t.test('config list with proxy environment variables', async t => {
   process.env.HTTPS_PROXY = 'https://secure-proxy.example.com:8443'
   process.env.NO_PROXY = 'localhost,127.0.0.1'
 
-  const { npm, joinedOutput } = await loadMockNpm(t, {
+  const { npm, joinedOutput, clearOutput } = await loadMockNpm(t, {
     prefixDir: {
       '.npmrc': 'tag=value',
     },
@@ -141,6 +141,12 @@ t.test('config list with proxy environment variables', async t => {
   t.match(output, 'HTTPS_PROXY = "https://secure-proxy.example.com:8443"')
   t.match(output, 'NO_PROXY = "localhost,127.0.0.1"')
   t.match(output, 'environment-related config')
+
+  clearOutput()
+  process.env.HTTPS_PROXY = 'https://ci-token:@secure-proxy.example.com:8443'
+  await npm.exec('config', ['list'])
+  t.match(joinedOutput(), 'HTTPS_PROXY = "https://***@secure-proxy.example.com:8443/"')
+  t.notMatch(joinedOutput(), 'ci-token')
 })
 
 t.test('config list --long', async t => {
@@ -558,6 +564,33 @@ t.test('config redacted values', async t => {
 
   t.match(joinedOutput(), 'proxy = "https://u:***@proxy.npmjs.org/"')
   clearOutput()
+})
+
+t.test('config protects proxy tokens without a password', async t => {
+  const { npm, joinedOutput } = await loadMockNpm(t, {
+    prefixDir: {
+      '.npmrc': 'proxy=https://ci-token:@proxy.example.com/',
+    },
+  })
+
+  await npm.exec('config', ['list'])
+  t.match(joinedOutput(), 'proxy = "https://***@proxy.example.com/"')
+  t.notMatch(joinedOutput(), 'ci-token')
+  await t.rejects(npm.exec('config', ['get', 'proxy']), /proxy option is protected/)
+})
+
+t.test('config list --json omits proxy tokens but keeps public URLs', async t => {
+  const { npm, joinedOutput } = await loadMockNpm(t, {
+    prefixDir: {
+      '.npmrc': 'https-proxy=https://ci-token@proxy.example.com/\nproxy=http://public.example.com/',
+    },
+    config: { json: true },
+  })
+
+  await npm.exec('config', ['list'])
+  const config = JSON.parse(joinedOutput())
+  t.notOk('https-proxy' in config)
+  t.equal(config.proxy, 'http://public.example.com/')
 })
 
 t.test('config edit', async t => {
