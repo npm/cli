@@ -186,6 +186,40 @@ t.test('single node - with license expression', t => {
   t.end()
 })
 
+t.test('single node - with license that is not an SPDX expression', t => {
+  const licenses = [
+    'MIT/X11',
+    'Apache 2.0',
+    'BSD',
+    'https://example.com/LICENSE.txt',
+    'SEE LICENSE IN LICENSE.md',
+    'UNLICENSED',
+  ]
+  for (const license of licenses) {
+    const node = { ...root, package: { ...rootPkg, license } }
+    const [pkg] = spdxOutput({ npm, nodes: [node] }).packages
+    t.equal(pkg.licenseDeclared, 'NOASSERTION', license)
+    t.equal(pkg.licenseComments, `License declared in package.json: ${license}`, license)
+  }
+  t.end()
+})
+
+t.test('single node - no license comment without a license to keep', t => {
+  for (const license of ['', undefined, 'MIT']) {
+    const node = { ...root, package: { ...rootPkg, license } }
+    const [pkg] = spdxOutput({ npm, nodes: [node] }).packages
+    t.equal(pkg.licenseDeclared, license || 'NOASSERTION')
+    t.equal(pkg.licenseComments, undefined)
+  }
+  t.end()
+})
+
+t.test('creation time has no fractional seconds', t => {
+  const res = spdxOutput({ npm, nodes: [root] })
+  t.match(res.creationInfo.created, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
+  t.end()
+})
+
 t.test('single node - with description', t => {
   const pkg = { ...rootPkg, description: 'Package description' }
   const node = { ...root, package: pkg }
