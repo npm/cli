@@ -6922,7 +6922,9 @@ npm view [<package-spec>] [<field>[.subfield]...]
 
 Options:
 [--json] [-w|--workspace <workspace-name> [-w|--workspace <workspace-name> ...]]
-[--workspaces] [--include-workspace-root]
+[--workspaces] [--include-workspace-root] [--before <date>]
+[--min-release-age <days>]
+[--min-release-age-exclude <pkg|glob> [--min-release-age-exclude <pkg|glob> ...]]
 
   --json
     Whether or not to output JSON data, rather than the normal output.
@@ -6935,6 +6937,15 @@ Options:
 
   --include-workspace-root
     Include the workspace root when workspaces are enabled for a command.
+
+  --before
+    If passed to \`npm install\`, will rebuild the npm tree such that only
+
+  --min-release-age
+    If set, npm will build the npm tree such that only versions that were
+
+  --min-release-age-exclude
+    A list of package names or \`minimatch\` glob patterns that are exempt
 
 
 aliases: info, show, v
@@ -6951,6 +6962,9 @@ aliases: info, show, v
 #### \`workspace\`
 #### \`workspaces\`
 #### \`include-workspace-root\`
+#### \`before\`
+#### \`min-release-age\`
+#### \`min-release-age-exclude\`
 `
 
 exports[`test/lib/docs.js TAP usage whoami > must match snapshot 1`] = `
