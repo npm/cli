@@ -1489,6 +1489,8 @@ This is a one-time fix-up, please be patient...
     // get the intended spec and stored metadata from yarn.lock file,
     // if available and valid.
     spec = this.idealTree.meta.checkYarnLock(spec, options)
+    // Re-check allow-* gates after yarn.lock rewrites the spec, since a registry range can map to a remote/git/file spec and hit the manifest cache.
+    this.#checkAllow(spec, edge)
 
     if (this.#manifests.has(spec.raw)) {
       return this.#manifests.get(spec.raw)
