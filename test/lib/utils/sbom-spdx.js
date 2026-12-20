@@ -186,11 +186,31 @@ t.test('single node - with license expression', t => {
   t.end()
 })
 
-t.test('single node - with invalid license expression', t => {
-  const pkg = { ...rootPkg, license: 'MIT/X11' }
-  const node = { ...root, package: pkg }
-  const res = spdxOutput({ npm, nodes: [node] })
-  t.equal(res.packages[0].licenseDeclared, 'NOASSERTION')
+t.test('single node - with license that is not an SPDX expression', t => {
+  const licenses = [
+    'MIT/X11',
+    'Apache 2.0',
+    'BSD',
+    'https://example.com/LICENSE.txt',
+    'SEE LICENSE IN LICENSE.md',
+    'UNLICENSED',
+  ]
+  for (const license of licenses) {
+    const node = { ...root, package: { ...rootPkg, license } }
+    const [pkg] = spdxOutput({ npm, nodes: [node] }).packages
+    t.equal(pkg.licenseDeclared, 'NOASSERTION', license)
+    t.equal(pkg.licenseComments, `License declared in package.json: ${license}`, license)
+  }
+  t.end()
+})
+
+t.test('single node - no license comment without a license to keep', t => {
+  for (const license of ['', undefined, 'MIT']) {
+    const node = { ...root, package: { ...rootPkg, license } }
+    const [pkg] = spdxOutput({ npm, nodes: [node] }).packages
+    t.equal(pkg.licenseDeclared, license || 'NOASSERTION')
+    t.equal(pkg.licenseComments, undefined)
+  }
   t.end()
 })
 
