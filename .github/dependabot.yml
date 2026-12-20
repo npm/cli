@@ -1,0 +1,26 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /docs
+      - /mock-globals
+      - /mock-registry
+      - /smoke-tests
+      - /workspaces/*
+    target-branch: "latest"
+    schedule:
+      interval: daily
+    allow:
+      - dependency-name: "@npmcli/template-oss"
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: chore
+    labels:
+      - "Dependencies"
+    groups:
+      template-oss:
+        group-by: dependency-name
+        patterns:
+          - "@npmcli/template-oss"
