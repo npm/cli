@@ -14,6 +14,7 @@ const envKey = (key, val) => {
 
 const envVal = val => Array.isArray(val) ? val.map(v => envVal(v)).join('\n\n')
   : val === null || val === undefined || val === false ? ''
+  : val instanceof Date ? val.toJSON()
   : typeof val === 'object' ? null
   : String(val)
 
@@ -67,9 +68,25 @@ const setEnvs = (config) => {
   //   otherwise, set the env
   const cliSet = new Set(Object.keys(cliConf))
   const envSet = new Set(Object.keys(envConf))
+
+  // In a single source, before wins over min-release-age. Don't let an
+  // inherited date override the CLI age when both become env in the child.
+  if (cliSet.has('min-release-age') && !cliSet.has('before') && envSet.has('before')) {
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === 'npm_config_before') {
+        delete env[key]
+      }
+    }
+  }
+
   for (const key in cliConf) {
     const { deprecated, envExport = true } = definitions[key] || {}
     if (deprecated || envExport === false) {
+      continue
+    }
+
+    // Let child processes read persistent cutoffs at their original priority.
+    if ((key === 'before' || key === 'min-release-age') && !cliSet.has(key)) {
       continue
     }
 

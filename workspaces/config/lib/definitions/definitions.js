@@ -1546,7 +1546,6 @@ const definitions = {
     default: null,
     hint: '<days>',
     type: [null, Number],
-    envExport: false,
     description: `
        If set, npm will build the npm tree such that only versions that were
        available more than the given number of days ago will be installed.  If

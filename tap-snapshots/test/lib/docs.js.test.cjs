@@ -1414,7 +1414,7 @@ non-zero code. To install the fix, add the package to
 Packages whose names match \`min-release-age-exclude\` are exempt from this
 filter.
 
-This value is not exported to the environment for child processes.
+
 
 #### \`min-release-age-exclude\`
 
