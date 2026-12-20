@@ -532,3 +532,180 @@ t.test('npm exec sequential workspace runs with same-named local bins', async t 
   const outputB = await readOutput('shared-bin')
   t.equal(outputB.value, 'B', 'should run workspace B bin, not cached workspace A bin')
 })
+
+const Arborist = require('@npmcli/arborist')
+
+for (const allowDirectory of ['none', 'root']) {
+  t.test(`local bin with allow-directory=${allowDirectory} scopes npxArb to root`, async t => {
+    const { pkg, fixtures } = createPkg({
+      version: '1.0.0',
+      name: '@npmcli/local-pkg-scope-root-test',
+      bin: {
+        a: 'local-bin-test.js',
+      },
+      files: {
+        'local-bin-test.js': { key: 'local-bin', value: 'LOCAL PKG' },
+      },
+    })
+
+    const ctorOpts = []
+    const reifyOpts = []
+    class TrackingArborist extends Arborist {
+      constructor (opts) {
+        super(opts)
+        ctorOpts.push(opts)
+      }
+
+      reify (opts) {
+        reifyOpts.push(opts)
+        return super.reify(opts)
+      }
+    }
+
+    const { exec, chmod, readOutput, path } = setup(t, {
+      pkg,
+      testdir: fixtures.packages['@npmcli-local-pkg-scope-root-test-1.0.0'],
+      mocks: {
+        '@npmcli/arborist': TrackingArborist,
+      },
+    })
+
+    const localBin = resolve(path, 'node_modules', '.bin')
+    await chmod('local-bin-test.js')
+
+    await exec({
+      localBin,
+      args: ['a'],
+      allowDirectory,
+    })
+
+    t.match(await readOutput('local-bin'), {
+      value: 'LOCAL PKG',
+      args: [],
+    })
+
+    const localArbOpts = ctorOpts.find(o => o.path === path)
+    const npxArbOpts = ctorOpts.find(o => o.path !== path)
+    t.equal(localArbOpts.allowDirectory, allowDirectory, 'localArb keeps original allowDirectory')
+    t.equal(localArbOpts.ignoreExtension, true, 'localArb disables .npm-extension')
+    t.equal(npxArbOpts.allowDirectory, 'root', 'npxArb scopes allowDirectory to root (never all)')
+    t.equal(npxArbOpts.ignoreExtension, true, 'npxArb disables .npm-extension')
+    t.equal(reifyOpts.length, 1, 'npxArb.reify was called once')
+    t.equal(reifyOpts[0].allowDirectory, 'root', 'npxArb.reify scopes allowDirectory to root')
+    t.equal(reifyOpts[0].ignoreExtension, true, 'npxArb.reify disables .npm-extension')
+  })
+}
+
+t.test('local bin self-execution does not mutate allowDirectory for runScript', async t => {
+  const { pkg, fixtures } = createPkg({
+    version: '1.0.0',
+    name: '@npmcli/local-pkg-no-mutate-test',
+    bin: {
+      a: 'local-bin-test.js',
+    },
+    files: {
+      'local-bin-test.js': { key: 'local-bin', value: 'LOCAL PKG' },
+    },
+  })
+
+  let seenAllowDirectory
+  const { exec, chmod, path } = setup(t, {
+    pkg,
+    testdir: fixtures.packages['@npmcli-local-pkg-no-mutate-test-1.0.0'],
+    mocks: {
+      '../../lib/run-script': async ({ flatOptions }) => {
+        seenAllowDirectory = flatOptions.allowDirectory
+      },
+    },
+  })
+
+  const localBin = resolve(path, 'node_modules', '.bin')
+  await chmod('local-bin-test.js')
+
+  await exec({
+    localBin,
+    args: ['a'],
+    allowDirectory: 'none',
+  })
+
+  t.equal(seenAllowDirectory, 'none', 'runScript receives original allowDirectory policy')
+})
+
+t.test('does not load local .npm-extension when inspecting local tree', async t => {
+  const { pkg, fixtures } = createPkg({
+    name: '@npmcli/npx-ext-local-test',
+    localVersion: '1.0.0',
+  })
+
+  const { exec, chmod, binLinks, readOutput } = setup(t, {
+    pkg,
+    testdir: merge(fixtures, {
+      '.npm-extension.cjs': "throw new Error('local extension should not be loaded')\n",
+    }),
+  })
+
+  await chmod()
+  await binLinks()
+  await exec({ args: ['@npmcli/npx-ext-local-test', 'arg'] })
+
+  t.match(await readOutput(), {
+    value: 'local-1.0.0',
+    args: ['arg'],
+  })
+})
+
+t.test('ignores extensionFile when inspecting global tree', async t => {
+  const { pkg, fixtures, package: mockPkg } = createPkg({
+    localVersion: '1.0.0',
+    name: '@npmcli/global-ext-test',
+  })
+
+  const { chmod, exec, readOutput, binLinks, registry, path } = setup(t, {
+    pkg,
+    global: true,
+    testdir: merge(fixtures, {
+      global: {
+        '.npm-extension.cjs': "throw new Error('global extension should not be loaded')\n",
+      },
+    }),
+  })
+
+  await chmod()
+  await binLinks()
+  await mockPkg({ registry, path, times: 1, tarballs: [] })
+
+  await exec({
+    args: ['@npmcli/global-ext-test', 'resfile'],
+    extensionFile: './missing-ext.cjs',
+  })
+
+  t.match(await readOutput(), {
+    value: 'local-1.0.0',
+    args: ['resfile'],
+    created: 'global/node_modules/@npmcli/global-ext-test/bin-file.js',
+  })
+})
+
+t.test('ignores extensionFile when installing into npx cache', async t => {
+  const { pkg, fixtures, package: mockPkg } = createPkg({
+    version: '1.0.0',
+    name: '@npmcli/npx-ext-install-test',
+  })
+
+  const { exec, readOutput, registry, path } = setup(t, {
+    pkg,
+    testdir: fixtures,
+  })
+
+  await mockPkg({ registry, path })
+
+  await exec({
+    args: ['@npmcli/npx-ext-install-test', 'resfile'],
+    extensionFile: './missing-ext.cjs',
+  })
+
+  t.match(await readOutput(), {
+    value: 'packages-1.0.0',
+    args: ['resfile'],
+  })
+})
