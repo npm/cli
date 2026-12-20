@@ -20,6 +20,10 @@ npm view connect
 
 The default version is `"latest"` if unspecified.
 
+With `--before` or `--min-release-age`, `npm view` selects versions published on or before the cutoff.
+If a tag points to a newer release, npm uses the same fallback as `npm install`.
+The `versions` and `time` fields still show the full release history.
+
 Field names can be specified after the package descriptor.
 For example, to show the dependencies of the `ronn` package at version
 `0.3.5`, you could do the following:

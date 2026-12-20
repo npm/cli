@@ -79,6 +79,21 @@ const packument = (nv, opts) => {
         },
       },
     },
+    teal: {
+      _id: 'teal',
+      name: 'teal',
+      'dist-tags': { latest: '1.2.0' },
+      time: {
+        '1.0.0': '2020-01-01T00:00:00.000Z',
+        '1.1.0': '2020-02-01T00:00:00.000Z',
+        '1.2.0': new Date().toISOString(),
+      },
+      versions: {
+        '1.0.0': { name: 'teal', version: '1.0.0' },
+        '1.1.0': { name: 'teal', version: '1.1.0' },
+        '1.2.0': { name: 'teal', version: '1.2.0' },
+      },
+    },
     // package with no time attribute
     gray: {
       _id: 'gray',
@@ -476,6 +491,78 @@ t.test('package with semver range', async t => {
   const { view, joinedOutput } = await loadMockNpm(t, { config: { unicode: false } })
   await view.exec(['blue@^1.0.0'])
   t.matchSnapshot(joinedOutput())
+})
+
+t.test('release age filters', async t => {
+  const before = '2020-02-01T00:00:00.000Z'
+  for (const [spec, config, expected] of [
+    ['teal@latest', { before }, '1.1.0'],
+    ['teal', { 'min-release-age': 1 }, '1.1.0'],
+    ['teal@*', { before }, '1.1.0'],
+    ['teal', { before, 'min-release-age-exclude': 'teal' }, '1.2.0'],
+    ['teal', {}, '1.2.0'],
+    ['gray', { before }, '1.1.0'],
+    ['./blue', { before }, '1.0.0'],
+  ]) {
+    t.test(`${spec} ${JSON.stringify(config)}`, async t => {
+      const { view, joinedOutput } = await loadMockNpm(t, { config })
+      await view.exec([spec, 'version'])
+      t.equal(joinedOutput(), expected)
+    })
+  }
+
+  t.test('exclusions match the requested package even if the packument name differs', async t => {
+    const { view, joinedOutput } = await loadMockNpm(t, {
+      config: { before, 'min-release-age-exclude': 'exempt' },
+      mocks: {
+        pacote: {
+          packument: (spec, opts) => ({ ...packument(spec, opts), name: 'exempt' }),
+        },
+      },
+    })
+    await view.exec(['teal', 'version'])
+    t.equal(joinedOutput(), '1.1.0')
+  })
+
+  t.test('range includes every match up to and including the cutoff', async t => {
+    const { view, joinedOutput } = await loadMockNpm(t, { config: { before, color: false } })
+    await view.exec(['teal@^1', 'version'])
+    t.equal(joinedOutput(), "teal@1.0.0 '1.0.0'\nteal@1.1.0 '1.1.0'")
+  })
+
+  t.test('range with --json', async t => {
+    const { view, joinedOutput } = await loadMockNpm(t, { config: { before, json: true } })
+    await view.exec(['teal@^1', 'version'])
+    t.same(JSON.parse(joinedOutput()), ['1.0.0', '1.1.0'])
+  })
+
+  t.test('exact version after the cutoff', async t => {
+    const { view } = await loadMockNpm(t, { config: { before } })
+    await t.rejects(view.exec(['teal@1.2.0', 'version']), { code: 'E404', pkgid: 'teal@1.2.0' })
+  })
+
+  t.test('no versions before the cutoff', async t => {
+    const { view } = await loadMockNpm(t, { config: { before: '2019-01-01', json: true } })
+    await t.rejects(view.exec(['teal', 'version']), { code: 'E404', pkgid: 'teal@1.2.0' })
+  })
+
+  t.test('tag cannot fall back to a higher version published earlier', async t => {
+    const { view } = await loadMockNpm(t, { config: { before } })
+    await t.rejects(view.exec(['blue@latest', 'version']), { code: 'E404', pkgid: 'blue@1.0.0' })
+  })
+
+  t.test('preserves policy errors when resolving a tag', async t => {
+    const { view } = await loadMockNpm(t, {
+      config: { before },
+      mocks: {
+        pacote: { packument },
+        'npm-pick-manifest': () => {
+          throw Object.assign(new Error('Restricted'), { code: 'E403' })
+        },
+      },
+    })
+    await t.rejects(view.exec(['teal', 'version']), { code: 'E403' })
+  })
 })
 
 t.test('package with no modified time', async t => {
