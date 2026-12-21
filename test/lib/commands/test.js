@@ -4,6 +4,10 @@ const { load: loadMockNpm } = require('../../fixtures/mock-npm')
 
 const spawk = tspawk(t)
 
+const shellMatcher = process.platform === 'win32'
+  ? process.env.COMSPEC
+  : /^\/(?:[^/]+\/)*sh$/
+
 const isCmdRe = /(?:^|\\)cmd(?:\.exe)?$/i
 
 t.test('should run test script from package.json', async t => {
@@ -27,7 +31,7 @@ t.test('should run test script from package.json', async t => {
   const scriptArgs = isCmdRe.test(scriptShell)
     ? ['/d', '/s', '/c', 'node ./test-test.js foo']
     : ['-c', 'node ./test-test.js foo']
-  const script = spawk.spawn(scriptShell, scriptArgs)
+  const script = spawk.spawn(shellMatcher, scriptArgs)
   await npm.exec('test', ['foo'])
   t.ok(script.called, 'script ran')
 })

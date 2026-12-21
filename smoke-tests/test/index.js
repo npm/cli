@@ -1,5 +1,7 @@
-const { join } = require('node:path')
+const { accessSync, constants, existsSync, readFileSync, realpathSync } = require('node:fs')
+const { delimiter, join, relative, resolve, sep } = require('node:path')
 const t = require('tap')
+const which = require('which')
 const setup = require('./fixtures/setup.js')
 
 t.test('basic', async t => {
@@ -404,4 +406,90 @@ t.test('basic', async t => {
       t.match(o.stdout.trim(), '1.0.1')
     }
   })
+})
+
+t.test('trusted lifecycle shell', async t => {
+  if (process.platform === 'win32') {
+    t.skip('requires a POSIX shell')
+    return
+  }
+
+  for (const command of ['install', 'ci']) {
+    await t.test(command, async t => {
+      const node = `'${process.execPath.replace(/'/g, "'\\''")}'`
+      const unreviewed = {
+        name: 'unreviewed-package',
+        version: '1.0.0',
+        bin: { sh: 'fake-sh' },
+        scripts: { install: `${node} write-marker.js` },
+      }
+      const allowed = {
+        name: 'allowed-package',
+        version: '1.0.0',
+        scripts: { postinstall: `${node} write-marker.js` },
+      }
+      const { registry, npm, paths, getPath } = await setup(t, {
+        testdir: {
+          project: {
+            '.npmrc': '',
+            'package.json': {
+              name: 'project',
+              version: '1.0.0',
+              dependencies: {
+                'unreviewed-package': '1.0.0',
+                'allowed-package': '1.0.0',
+              },
+              allowScripts: { 'allowed-package': true },
+            },
+          },
+          packages: {
+            'unreviewed-package': {
+              'package.json': unreviewed,
+              'fake-sh': '#!/bin/sh\nprintf fake > fake-shell-ran\n',
+              'write-marker.js': "require('node:fs').writeFileSync('unreviewed-ran', '')\n",
+            },
+            'allowed-package': {
+              'package.json': allowed,
+              'write-marker.js': "require('node:fs').writeFileSync('allowed-ran', process.env.PATH)\n",
+            },
+          },
+        },
+      })
+
+      for (const pkg of [unreviewed, allowed]) {
+        await registry.package({
+          manifest: registry.manifest({ name: pkg.name, packuments: [pkg] }),
+          tarballs: { '1.0.0': join(paths.root, 'packages', pkg.name) },
+        })
+      }
+
+      if (command === 'ci') {
+        await npm('install', '--package-lock-only', '--ignore-scripts')
+      }
+      await npm(command)
+
+      const bin = join(paths.project, 'node_modules', '.bin', 'sh')
+      const allowedDir = join(paths.project, 'node_modules', allowed.name)
+      const unreviewedDir = join(paths.project, 'node_modules', unreviewed.name)
+      const marker = join(allowedDir, 'allowed-ran')
+      t.ok(existsSync(bin), 'unreviewed dependency bin is linked')
+      t.doesNotThrow(() => accessSync(bin, constants.X_OK), 'dependency bin is executable')
+      t.notOk(existsSync(join(allowedDir, 'fake-shell-ran')), 'dependency shell did not run')
+      t.notOk(existsSync(join(unreviewedDir, 'fake-shell-ran')), 'dependency shell did not run there')
+      t.notOk(existsSync(join(unreviewedDir, 'unreviewed-ran')), 'unreviewed script did not run')
+      t.ok(existsSync(marker), 'approved lifecycle script ran')
+
+      const lifecyclePath = readFileSync(marker, 'utf8')
+      t.equal(which.sync('sh', { path: lifecyclePath }), bin, 'lifecycle PATH contains the bin')
+
+      const parentPath = getPath().split(delimiter)
+        .map(entry => resolve(paths.project, entry || '.')).join(delimiter)
+      const parentShell = realpathSync(which.sync('sh', { path: parentPath }))
+      const fromFixture = relative(realpathSync(paths.root), parentShell)
+      t.ok(
+        fromFixture === '..' || fromFixture.startsWith(`..${sep}`),
+        'parent PATH selects a shell outside the fixture'
+      )
+    })
+  }
 })

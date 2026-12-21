@@ -200,7 +200,7 @@ t.test('runs scripts in foreground when foregroundScripts === true', async t => 
 
   const shell = process.platform === 'win32'
     ? process.env.COMSPEC
-    : 'sh'
+    : /^\/(?:[^/]+\/)*sh$/
 
   const args = process.platform === 'win32'
     ? ['/d', '/s', '/c', 'touch prepack']
@@ -234,7 +234,10 @@ t.test('doesn\'t run scripts when ignoreScripts === true', async t => {
   const cwd = process.cwd()
   process.chdir(testDir)
 
-  const prepack = spawk.spawn('sh', ['-c', 'touch prepack'])
+  const shell = process.platform === 'win32'
+    ? command => command === process.env.ComSpec || /(?:^|\\)cmd(?:\.exe)?$/i.test(command)
+    : /^(?:sh|\/(?:[^/]+\/)*sh)$/
+  const prepack = spawk.spawn(shell, args => args[args.length - 1] === 'touch prepack')
 
   await pack('file:.', {
     packDestination: testDir,

@@ -1,7 +1,11 @@
 'use strict'
 
 const { spawn } = require('child_process')
+const { EventEmitter } = require('events')
+const { realpathSync, statSync } = require('fs')
 const os = require('os')
+const path = require('path')
+const { Readable, Writable } = require('stream')
 const which = require('which')
 
 const escape = require('./escape.js')
@@ -63,6 +67,120 @@ const promiseSpawn = (cmd, args, opts = {}, extra = {}) => {
   return promise
 }
 
+const hasPath = (command) => process.platform === 'win32'
+  ? /[\\/:]/.test(command)
+  : command.includes('/')
+
+function * windowsPathEntries (searchPath) {
+  let start = 0
+  while (start < searchPath.length) {
+    let end = start
+    let closingQuote
+    const quote = searchPath[start]
+    // libuv only treats semicolons as quoted when the entry starts with a quote.
+    if (quote === '"' || quote === "'") {
+      start++
+      closingQuote = searchPath.indexOf(quote, start)
+      end = closingQuote === -1 ? searchPath.length : closingQuote + 1
+    }
+    while (end < searchPath.length && searchPath[end] !== ';') {
+      end++
+    }
+    const directory = searchPath.slice(start, closingQuote === end - 1 ? closingQuote : end)
+    if (directory) {
+      yield directory
+    }
+    start = end + 1
+  }
+}
+
+const resolveShell = (command) => {
+  if (hasPath(command)) {
+    return command
+  }
+
+  const windows = process.platform === 'win32'
+  const searchPath = windows ? findInObject(process.env, 'PATH') : process.env.PATH
+  if (!searchPath) {
+    throw getNotFoundError(command)
+  }
+
+  const dirs = windows ? windowsPathEntries(searchPath) : searchPath.split(path.posix.delimiter)
+  const paths = windows ? path.win32 : path.posix
+  const options = { nothrow: true, pathExt: windows ? '.COM;.EXE' : undefined }
+  for (let dir of dirs) {
+    if (!windows && dir.split('/').includes('..')) {
+      try {
+        // Darwin's realpath can collapse file/.. even when file is a regular file.
+        if (!statSync(dir).isDirectory()) {
+          continue
+        }
+        dir = realpathSync.native(dir)
+      } catch (er) {
+        if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG'].includes(er.code)) {
+          continue
+        }
+        throw er
+      }
+    }
+    const resolved = which.sync(paths.resolve(dir, command), options)
+    if (resolved) {
+      return resolved
+    }
+  }
+
+  throw getNotFoundError(command)
+}
+
+const getNotFoundError = (command) =>
+  Object.assign(new Error(`not found: ${command}`), { code: 'ENOENT' })
+
+const rejectShell = (error, cmd, args, opts, extra) => {
+  const stdio = [0, 1, 2].map(fd => {
+    const type = stdioType(opts.stdio, fd)
+    if (type !== 'pipe' && type !== 'overlapped') {
+      return null
+    }
+    return fd === 0
+      ? new Writable({ write: (chunk, encoding, cb) => cb() })
+      : Readable.from([], { objectMode: false })
+  })
+  const [stdin, stdout, stderr] = stdio
+  const proc = new EventEmitter()
+  Object.assign(proc, { stdin, stdout, stderr, stdio, kill: () => false, ref () {}, unref () {} })
+  const pipes = stdio.filter(Boolean)
+  let pending = pipes.length + 1 // Wait for exit even when there are no pipes.
+  const maybeClose = () => {
+    if (--pending === 0) {
+      process.nextTick(() => proc.emit('close', null, null))
+    }
+  }
+  for (const pipe of pipes) {
+    pipe.once('close', maybeClose)
+  }
+
+  Object.assign(error, {
+    cmd,
+    args,
+    ...stdioResult([], [], opts),
+    ...extra,
+  })
+  const promise = new Promise((_, reject) => proc.once('error', reject))
+  promise.stdin = stdin
+  promise.process = proc
+
+  process.nextTick(() => {
+    stdin?.destroy()
+    proc.emit('error', error)
+    // run-script removes its signal handlers on exit.
+    proc.emit('exit', null, null)
+    stdout?.resume()
+    stderr?.resume()
+    maybeClose()
+  })
+  return promise
+}
+
 const spawnWithShell = (cmd, args, opts, extra) => {
   let command = opts.shell
   // if shell is set to true, we use a platform default. we can't let the core
@@ -73,13 +191,19 @@ const spawnWithShell = (cmd, args, opts, extra) => {
     command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'sh'
   }
 
+  // WSL can resolve cmd.exe to a POSIX path.
+  const isCmd = /(?:^|\\)cmd(?:\.exe)?$/i.test(command)
+  let resolved
+  try {
+    resolved = resolveShell(command)
+  } catch (error) {
+    return rejectShell(error, cmd, args, opts, extra)
+  }
+
   const options = { ...opts, shell: false }
   const realArgs = []
   let script = cmd
 
-  // first, determine if we're in windows because if we are we need to know if we're
-  // running an .exe or a .cmd/.bat since the latter requires extra escaping
-  const isCmd = /(?:^|\\)cmd(?:\.exe)?$/i.test(command)
   if (isCmd) {
     let doubleEscape = false
 
@@ -109,7 +233,7 @@ const spawnWithShell = (cmd, args, opts, extra) => {
     try {
       pathToInitial = which.sync(initialCmd, {
         path: (options.env && findInObject(options.env, 'PATH')) || process.env.PATH,
-        pathext: (options.env && findInObject(options.env, 'PATHEXT')) || process.env.PATHEXT,
+        pathExt: (options.env && findInObject(options.env, 'PATHEXT')) || process.env.PATHEXT,
       }).toLowerCase()
     } catch (err) {
       pathToInitial = initialCmd.toLowerCase()
@@ -128,7 +252,7 @@ const spawnWithShell = (cmd, args, opts, extra) => {
     realArgs.push('-c', script)
   }
 
-  return promiseSpawn(command, realArgs, options, extra)
+  return promiseSpawn(resolved, realArgs, options, extra)
 }
 
 // open a file with the default application as defined by the user's OS
@@ -176,17 +300,7 @@ const open = (_args, opts = {}, extra = {}) => {
 }
 promiseSpawn.open = open
 
-const isPipe = (stdio = 'pipe', fd) => {
-  if (stdio === 'pipe' || stdio === null) {
-    return true
-  }
-
-  if (Array.isArray(stdio)) {
-    return isPipe(stdio[fd], fd)
-  }
-
-  return false
-}
+const stdioType = (stdio, fd) => (Array.isArray(stdio) ? stdio[fd] : stdio) ?? 'pipe'
 
 const stdioResult = (stdout, stderr, { stdioString = true, stdio }) => {
   const result = {
@@ -195,14 +309,14 @@ const stdioResult = (stdout, stderr, { stdioString = true, stdio }) => {
   }
 
   // stdio is [stdin, stdout, stderr]
-  if (isPipe(stdio, 1)) {
+  if (stdioType(stdio, 1) === 'pipe') {
     result.stdout = Buffer.concat(stdout)
     if (stdioString) {
       result.stdout = result.stdout.toString().trim()
     }
   }
 
-  if (isPipe(stdio, 2)) {
+  if (stdioType(stdio, 2) === 'pipe') {
     result.stderr = Buffer.concat(stderr)
     if (stdioString) {
       result.stderr = result.stderr.toString().trim()
