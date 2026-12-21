@@ -3209,6 +3209,29 @@ t.test('canReplaceWith returns false when overrides differ', t => {
   t.end()
 })
 
+t.test('a shared dependency regains the remaining scoped override when an edge is removed', t => {
+  const tree = new Node({
+    path: '/root',
+    loadOverrides: true,
+    pkg: {
+      name: 'root',
+      dependencies: { a: '*', b: '*' },
+      overrides: { a: { leaf: '1.0.0' }, b: { other: '1.0.0' } },
+    },
+    children: [
+      { name: 'a', pkg: { dependencies: { shared: '*' } } },
+      { name: 'b', pkg: { dependencies: { shared: '*' } } },
+      { name: 'shared', pkg: { dependencies: { leaf: '^2.0.0' } } },
+    ],
+  })
+
+  const leaf = tree.children.get('shared').edgesOut.get('leaf')
+  t.equal(leaf.spec, '^2.0.0', 'the two scopes share only the root rules')
+  tree.children.get('b').edgesOut.get('shared').detach()
+  t.equal(leaf.spec, '1.0.0', 'only the path through a remains')
+  t.end()
+})
+
 t.test('updateOverridesEdgeInRemoved uses findSpecificOverrideSet for multiple edgesIn', t => {
   const commonOverrides = new OverrideSet({
     overrides: {
