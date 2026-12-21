@@ -725,6 +725,35 @@ t.test('manifest confusion: scoped registry tarball', async t => {
   t.equal(isScriptAllowed(node, { 'totally-different': true }), null)
 })
 
+t.test('manifest confusion: percent-encoded scope keeps the scoped identity', async t => {
+  // registry.npmjs.org serves a scoped tarball under every encoding of its
+  // name, so `/%40scope%2freal/-/real-1.0.0.tgz` fetches the same bytes as
+  // `/@scope/real/-/real-1.0.0.tgz`. Both must derive the same trusted name,
+  // or an unscoped entry for `real` would cover `@scope/real`.
+  for (const encoded of [
+    'https://registry.npmjs.org/%40scope%2freal/-/real-1.0.0.tgz',
+    'https://registry.npmjs.org/%40scope%2Freal/-/real-1.0.0.tgz',
+    'https://registry.npmjs.org/%40scope/real/-/real-1.0.0.tgz',
+  ]) {
+    const node = {
+      name: 'real',
+      packageName: '@scope/real',
+      version: '1.0.0',
+      resolved: encoded,
+      location: 'node_modules/@scope/real',
+      isRegistryDependency: true,
+    }
+    t.strictSame(trustedDisplay(node), { name: '@scope/real', version: '1.0.0' }, encoded)
+    t.equal(isScriptAllowed(node, { '@scope/real': true }), true)
+    t.equal(isScriptAllowed(node, { '@scope/real@1.0.0': true }), true)
+    // the unscoped package of the same name is a different package
+    t.equal(isScriptAllowed(node, { real: true }), null)
+    t.equal(isScriptAllowed(node, { 'real@1.0.0': true }), null)
+    // a deny for the real identity still blocks
+    t.equal(isScriptAllowed(node, { '@scope/real': false }), false)
+  }
+})
+
 t.test('git committish: matching is one-directional (key is prefix of resolved SHA)', async t => {
   // The lockfile records a 40-char SHA; the policy key has a (typically
   // shorter) SHA. The trusted check is `nodeFullSha.startsWith(keyShortSha)`.
