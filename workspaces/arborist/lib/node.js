@@ -1057,7 +1057,7 @@ class Node {
   // root dependency brings peer deps along with it.  In that case, we
   // will go ahead and create the invalid state, and then try to resolve
   // it with more tree construction, because it's a user request.
-  canReplaceWith (node, ignorePeers) {
+  canReplaceWith (node, ignorePeers, ignoreNodes) {
     if (node.name !== this.name) {
       return false
     }
@@ -1089,6 +1089,9 @@ class Node {
     const depSet = gatherDepSet([this], e => e.to !== this && e.valid)
 
     for (const edge of this.edgesIn) {
+      if (ignoreNodes?.has(edge.from)) {
+        continue
+      }
       // when replacing peer sets, we need to be able to replace the entire
       // peer group, which means we ignore incoming edges from other peers
       // within the replacement set.
@@ -1108,8 +1111,8 @@ class Node {
     return true
   }
 
-  canReplace (node, ignorePeers) {
-    return node.canReplaceWith(this, ignorePeers)
+  canReplace (node, ignorePeers, ignoreNodes) {
+    return node.canReplaceWith(this, ignorePeers, ignoreNodes)
   }
 
   // return true if it's safe to remove this node, because anything that
