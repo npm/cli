@@ -1,6 +1,23 @@
 const semver = require('semver')
 const { basename } = require('node:path')
 const { URL } = require('node:url')
+
+// A registry can percent-encode a scoped name's `@` as well as the `/` that
+// separates it from the scope, so `/%40scope%2fname/-/name-1.2.3.tgz` is a
+// valid tarball URL for `@scope/name`. Decode the scope segment so the leading
+// `@` is still recognized; a segment that is not valid percent-encoding is left
+// alone and fails that test exactly as it did before.
+const decodeScope = scope => {
+  if (!scope || !scope.includes('%')) {
+    return scope
+  }
+  try {
+    return decodeURIComponent(scope)
+  } catch {
+    return scope
+  }
+}
+
 module.exports = (name, tgz) => {
   const base = basename(tgz)
   if (!base.endsWith('.tgz')) {
@@ -40,8 +57,9 @@ const versionFromBaseScopeName = (base, scope, name) => {
   }
 
   const parsed = semver.parse(base.substring(name.length + 1, base.length - 4))
+  const scopeName = decodeScope(scope)
   return parsed ? {
-    name: scope && scope.charAt(0) === '@' ? `${scope}/${name}` : name,
+    name: scopeName && scopeName.charAt(0) === '@' ? `${scopeName}/${name}` : name,
     version: parsed.version,
   } : null
 }
