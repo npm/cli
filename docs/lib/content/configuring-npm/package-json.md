@@ -268,6 +268,12 @@ The optional `files` field is an array of file patterns that describes the entri
 File patterns follow a similar syntax to `.gitignore`, but reversed: including a file, directory, or glob pattern (`*`, `**/*`, and such) will make it so that file is included in the tarball when it's packed.
 Omitting the field will make it default to `["*"]`, which means it will include all files.
 
+A `files` pattern that starts with `!` removes matching paths from earlier entries.
+Patterns are relative to the package root, so `!*.test.js` matches only at the root.
+For example, `"files": ["lib", "!lib/**/*.test.js"]` includes `lib` but excludes test files like `lib/sub/spec.test.js`.
+
+To inspect the files in a package that does not need build scripts to generate its files, run `npm pack --dry-run --ignore-scripts`.
+
 Some special files and directories are also included or excluded regardless of whether they exist in the `files` array (see below).
 
 You can also provide a `.npmignore` file in the root of your package or in subdirectories, which will keep files from being included.
