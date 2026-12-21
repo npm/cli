@@ -5769,3 +5769,98 @@ t.test('unresolvable optional dep drops its optional peer dependent instead of E
   t.ok(tree.children.get('react').inert, 'failed react is inert')
   t.ok(tree.children.get('react-dom').inert, 'react-dom is inert with its missing peer')
 })
+
+t.test('replace a peer set while upgrading root deps', async t => {
+  // a@1 and b@1 share peer c@1 with d@1 and e@1, all at the root. Upgrading
+  // both to 1.2 moves their peers to 1.2. b@1's own peer edge on c@1 must not
+  // block c@1 from being replaced in the same pass as b@1.
+  const registry = createRegistry(t, false)
+  const aPacks = registry.packuments([
+    { version: '1.0.0', dependencies: { c: '~1.0.0', d: '~1.0.0', e: '~1.0.0' } },
+    { version: '1.2.0', dependencies: { c: '~1.2.0', d: '~1.2.0' } },
+  ], 'a')
+  const aManifest = registry.manifest({ name: 'a', packuments: aPacks })
+  const bPacks = registry.packuments([
+    {
+      version: '1.0.0',
+      dependencies: { e: '~1.0.0' },
+      peerDependencies: { a: '^1.0.0', c: '~1.0.0', d: '~1.0.0' },
+    },
+    {
+      version: '1.2.0',
+      peerDependencies: { a: '~1.2.0', c: '~1.2.0', d: '~1.2.0' },
+    },
+  ], 'b')
+  const bManifest = registry.manifest({ name: 'b', packuments: bPacks })
+  const cPacks = registry.packuments(['1.0.0', '1.2.0'], 'c')
+  const cManifest = registry.manifest({ name: 'c', packuments: cPacks })
+  const dPacks = registry.packuments([
+    { version: '1.0.0', dependencies: { e: '1.0.0' }, peerDependencies: { c: '^1.0.0' } },
+    { version: '1.2.0', peerDependencies: { c: '~1.2.0', e: '~1.2.0' } },
+  ], 'd')
+  const dManifest = registry.manifest({ name: 'd', packuments: dPacks })
+  const ePacks = registry.packuments([
+    { version: '1.0.0', peerDependencies: { c: '^1.0.0' } },
+    { version: '1.2.0', peerDependencies: { c: '~1.2.0' } },
+  ], 'e')
+  const eManifest = registry.manifest({ name: 'e', packuments: ePacks })
+  await registry.package({ manifest: aManifest })
+  await registry.package({ manifest: bManifest })
+  await registry.package({ manifest: cManifest })
+  await registry.package({ manifest: dManifest })
+  await registry.package({ manifest: eManifest })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      dependencies: { a: '1.2.0', b: '1.2.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root',
+          version: '1.0.0',
+          dependencies: { a: '1.0.0', b: '1.0.0' },
+        },
+        'node_modules/a': {
+          version: '1.0.0',
+          dependencies: { c: '~1.0.0', d: '~1.0.0', e: '~1.0.0' },
+        },
+        'node_modules/b': {
+          version: '1.0.0',
+          dependencies: { e: '~1.0.0' },
+          peerDependencies: { a: '^1.0.0', c: '~1.0.0', d: '~1.0.0' },
+        },
+        'node_modules/c': {
+          version: '1.0.0',
+        },
+        'node_modules/d': {
+          version: '1.0.0',
+          dependencies: { e: '1.0.0' },
+          peerDependencies: { c: '^1.0.0' },
+        },
+        'node_modules/e': {
+          version: '1.0.0',
+          peerDependencies: { c: '^1.0.0' },
+        },
+      },
+    }),
+  })
+
+  const tree = await buildIdeal(path)
+  const aEdge = tree.edgesOut.get('a')
+  const bEdge = tree.edgesOut.get('b')
+  t.equal(aEdge.to?.version, '1.2.0', 'a is 1.2.0')
+  t.equal(bEdge.to?.version, '1.2.0', 'b is 1.2.0')
+  t.equal(tree.children.get('c')?.version, '1.2.0', 'c is hoisted to 1.2.0')
+  t.equal(tree.children.get('d')?.version, '1.2.0', 'd is hoisted to 1.2.0')
+  t.equal(tree.children.get('e')?.version, '1.2.0', 'e is hoisted to 1.2.0')
+  t.equal(bEdge.to.edgesOut.get('a').valid, true, 'b -> a valid')
+  t.equal(bEdge.to.edgesOut.get('c').valid, true, 'b -> c valid')
+  t.equal(bEdge.to.edgesOut.get('d').valid, true, 'b -> d valid')
+})

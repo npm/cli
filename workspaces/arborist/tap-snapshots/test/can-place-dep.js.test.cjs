@@ -252,7 +252,7 @@ exports[`test/can-place-dep.js TAP basic placement check tests prod dep directly
 Array [
   Object {
     "canPlace": Symbol(CONFLICT),
-    "canPlaceSelf": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(REPLACE),
     "dep": Array [
       "c",
       "2.0.0",
@@ -264,6 +264,48 @@ Array [
       "2",
     ],
   },
+  Object {
+    "canPlace": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(REPLACE),
+    "dep": Array [
+      "d",
+      "2.0.0",
+    ],
+    "edge": Array [
+      "node_modules/c",
+      "peer",
+      "d",
+      "2",
+    ],
+  },
+  Object {
+    "canPlace": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(REPLACE),
+    "dep": Array [
+      "e",
+      "2.0.0",
+    ],
+    "edge": Array [
+      "node_modules/d",
+      "peer",
+      "e",
+      "2",
+    ],
+  },
+  Object {
+    "canPlace": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(CONFLICT),
+    "dep": Array [
+      "a",
+      "2.0.0",
+    ],
+    "edge": Array [
+      "node_modules/e",
+      "peer",
+      "a",
+      "2",
+    ],
+  },
 ]
 `
 
@@ -271,7 +313,7 @@ exports[`test/can-place-dep.js TAP basic placement check tests prod dep directly
 Array [
   Object {
     "canPlace": Symbol(CONFLICT),
-    "canPlaceSelf": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(REPLACE),
     "dep": Array [
       "c",
       "1.0.0",
@@ -280,6 +322,48 @@ Array [
       "node_modules/b",
       "peer",
       "c",
+      "1",
+    ],
+  },
+  Object {
+    "canPlace": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(REPLACE),
+    "dep": Array [
+      "d",
+      "1.0.0",
+    ],
+    "edge": Array [
+      "node_modules/c",
+      "peer",
+      "d",
+      "1",
+    ],
+  },
+  Object {
+    "canPlace": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(REPLACE),
+    "dep": Array [
+      "e",
+      "1.0.0",
+    ],
+    "edge": Array [
+      "node_modules/d",
+      "peer",
+      "e",
+      "1",
+    ],
+  },
+  Object {
+    "canPlace": Symbol(CONFLICT),
+    "canPlaceSelf": Symbol(CONFLICT),
+    "dep": Array [
+      "a",
+      "1.0.0",
+    ],
+    "edge": Array [
+      "node_modules/e",
+      "peer",
+      "a",
       "1",
     ],
   },

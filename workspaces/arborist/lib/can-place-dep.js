@@ -65,6 +65,7 @@ class CanPlaceDep {
       peerPath = [],
       explicitRequest = false,
       auditReport = null,
+      ignoreNodes = null,
     } = options
 
     debug(() => {
@@ -104,6 +105,9 @@ class CanPlaceDep {
     this.preferDedupe = !!preferDedupe || edge.peer
     this.parent = parent
     this.children = []
+    // nodes that are being replaced in this placement and whose edges no
+    // longer constrain what can be placed in their place
+    this.ignoreNodes = ignoreNodes ? new Set(ignoreNodes) : new Set()
 
     this.isSource = target === this.peerSetSource
     this.name = edge.name
@@ -183,7 +187,7 @@ class CanPlaceDep {
       !this.auditReport.isVulnerable(dep)
     const tryReplace = curVer && newVer &&
       (semver.gte(newVer, curVer) || auditFixDowngrade)
-    if (tryReplace && dep.canReplace(current)) {
+    if (tryReplace && dep.canReplace(current, null, this.ignoreNodes)) {
       // It's extremely rare that a replaceable node would be a conflict, if
       // the current one wasn't a conflict, but it is theoretically possible
       // if peer deps are pinned.  In that case we treat it like any other
@@ -200,7 +204,7 @@ class CanPlaceDep {
     }
 
     // if we prefer deduping, then try replacing newer with older
-    if (preferDedupe && !tryReplace && dep.canReplace(current)) {
+    if (preferDedupe && !tryReplace && dep.canReplace(current, null, this.ignoreNodes)) {
       const cpp = this.canPlacePeers(REPLACE)
       if (cpp !== CONFLICT) {
         return cpp
@@ -264,7 +268,7 @@ class CanPlaceDep {
       const entryNode = entryEdge.to
       const entryRep = dep.parent.children.get(entryNode.name)
       if (entryRep) {
-        if (entryRep.canReplace(entryNode, dep.parent.children.keys())) {
+        if (entryRep.canReplace(entryNode, dep.parent.children.keys(), this.ignoreNodes)) {
           continue
         }
       }
@@ -332,6 +336,9 @@ class CanPlaceDep {
     const current = target !== peerEntryEdge.from && target.resolve(name)
     if (current) {
       for (const edge of current.edgesIn.values()) {
+        if (this.ignoreNodes.has(edge.from)) {
+          continue
+        }
         if (edge.from.isDescendantOf(target) && edge.valid) {
           if (!dep.satisfies(edge)) {
             return CONFLICT
@@ -377,6 +384,11 @@ class CanPlaceDep {
 
     // TODO: represent peerPath in ERESOLVE error somehow?
     const peerPath = [...this.peerPath, this.dep]
+    // a node replaced by this placement no longer constrains its peers
+    const ignoreNodes = new Set(this.ignoreNodes)
+    if (state === REPLACE && this.current) {
+      ignoreNodes.add(this.current)
+    }
     let sawConflict = false
     for (const peerEdge of this.dep.edgesOut.values()) {
       if (!peerEdge.peer || !peerEdge.to || peerPath.includes(peerEdge.to)) {
@@ -394,6 +406,7 @@ class CanPlaceDep {
         edge: peerEdge,
         peerPath,
         auditReport: this.auditReport,
+        ignoreNodes,
         // always place peers in preferDedupe mode
         preferDedupe: true,
       })
