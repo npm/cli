@@ -79,6 +79,63 @@ t.test('refuses to delete outside the package directory', async t => {
   )
 })
 
+t.test('refuses to patch .git metadata targets', async t => {
+  const dir = t.testdir({
+    '.git': { config: '[core]\n' },
+    sub: { '.git': { HEAD: 'ref: refs/heads/main\n' } },
+  })
+  const cases = [
+    filePatch('.git/config', '[core]\n', '[core]\n\thooksPath = x\n'),
+    filePatch('.GIT/hooks/post-checkout', '', '#!/bin/sh\n'),
+    filePatch('sub/.git/HEAD', 'ref: refs/heads/main\n', ''),
+    filePatch('GIT~1/config', '', 'bad\n'),
+  ]
+  for (const patch of cases) {
+    await t.rejects(applyPatchToDir({ patch, cwd: dir }), { code: 'EPATCHUNSAFE' })
+  }
+  t.equal(readFileSync(resolve(dir, '.git', 'config'), 'utf8'), '[core]\n')
+  t.ok(existsSync(resolve(dir, 'sub', '.git', 'HEAD')))
+})
+
+t.test('refuses to patch node_modules targets', async t => {
+  const dir = t.testdir({
+    node_modules: { dep: { 'index.js': 'old\n' } },
+    sub: { node_modules: { dep: { 'index.js': 'nested\n' } } },
+  })
+  const cases = [
+    filePatch('node_modules/dep/index.js', 'old\n', 'new\n'),
+    filePatch('Node_Modules/dep/index.js', '', 'new\n'),
+    filePatch('sub/node_modules/dep/index.js', 'nested\n', ''),
+  ]
+  for (const patch of cases) {
+    await t.rejects(applyPatchToDir({ patch, cwd: dir }), { code: 'EPATCHUNSAFE' })
+  }
+  t.equal(readFileSync(resolve(dir, 'node_modules', 'dep', 'index.js'), 'utf8'), 'old\n')
+  t.ok(existsSync(resolve(dir, 'sub', 'node_modules', 'dep', 'index.js')))
+})
+
+t.test('refuses to patch root package.json but allows nested package.json', async t => {
+  const dir = t.testdir({
+    'package.json': '{"name":"pkg","version":"1.0.0"}\n',
+    sub: { 'package.json': '{"private":true}\n' },
+  })
+  const rootCases = [
+    filePatch('package.json', '{"name":"pkg","version":"1.0.0"}\n', '{"name":"pkg","version":"2.0.0"}\n'),
+    filePatch('package.json', '', '{"name":"pkg"}\n'),
+    filePatch('Package.json', '{"name":"pkg","version":"1.0.0"}\n', ''),
+  ]
+  for (const patch of rootCases) {
+    await t.rejects(applyPatchToDir({ patch, cwd: dir }), { code: 'EPATCHUNSAFE' })
+  }
+  t.equal(readFileSync(resolve(dir, 'package.json'), 'utf8'), '{"name":"pkg","version":"1.0.0"}\n')
+
+  await applyPatchToDir({
+    patch: filePatch('sub/package.json', '{"private":true}\n', '{"private":false}\n'),
+    cwd: dir,
+  })
+  t.equal(readFileSync(resolve(dir, 'sub', 'package.json'), 'utf8'), '{"private":false}\n')
+})
+
 t.test('delete fails when the file drifted from the diff', async t => {
   const dir = t.testdir({ 'gone.js': 'different content\n' })
   await t.rejects(

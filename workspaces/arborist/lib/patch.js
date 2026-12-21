@@ -4,7 +4,7 @@ const { applyPatch, parsePatch } = require('diff')
 const ssri = require('ssri')
 const fs = require('node:fs')
 const { promises: fsp } = fs
-const { resolve, relative, dirname, isAbsolute } = require('node:path')
+const { resolve, relative, dirname, isAbsolute, sep } = require('node:path')
 
 // Compute the SSRI integrity of a patch file's contents.
 // Accepts a string or Buffer and returns a sha512 SSRI string.
@@ -22,12 +22,26 @@ const isDevNull = file => !file || file === '/dev/null' || /(^|\/)\.dev\/null$/.
 const patchError = (message, code, file) =>
   Object.assign(new Error(message), { code, file })
 
-// Resolve a diff path under cwd and refuse anything that escapes the package directory.
+const RESERVED_DIRS = new Set(['.git', 'node_modules'])
+
+const isReservedSegment = segment => {
+  const lower = segment.toLowerCase()
+  return RESERVED_DIRS.has(lower) || /^git~\d+$/.test(lower)
+}
+
+// Resolve a diff path under cwd and refuse anything that escapes the package directory or targets reserved metadata.
 const containedTarget = (cwd, file) => {
   const target = resolve(cwd, file)
   const rel = relative(cwd, target)
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
     throw patchError(`patch path escapes the package directory: ${file}`, 'EPATCHUNSAFE', file)
+  }
+  const segments = rel.split(sep)
+  if (
+    segments.some(isReservedSegment) ||
+    (segments.length === 1 && segments[0].toLowerCase() === 'package.json')
+  ) {
+    throw patchError(`patch target is reserved and cannot be patched: ${file}`, 'EPATCHUNSAFE', file)
   }
   return target
 }
