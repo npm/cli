@@ -47,7 +47,9 @@ t.cleanSnapshot = (path) => cleanDate(cleanCwd(path))
 mockGlobals(t, {
   process: Object.assign(new EventEmitter(), {
     // these are process properties that are needed in the running code and tests
-    ...pick(process, 'version', 'execPath', 'stdout', 'stderr', 'stdin', 'cwd', 'chdir', 'env', 'umask'),
+    ...pick(process,
+      'version', 'execPath', 'stdout', 'stderr', 'stdin', 'cwd', 'chdir',
+      'env', 'umask', 'platform', 'nextTick', 'getuid', 'getgid', 'getgroups'),
     pid: 123456,
     argv: ['/node', ...process.argv.slice(1)],
     kill: () => {},

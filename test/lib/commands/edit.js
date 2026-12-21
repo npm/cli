@@ -19,6 +19,10 @@ t.test('completion', async t => {
 
 const spawk = tspawk(t)
 
+const shellMatcher = process.platform === 'win32'
+  ? process.env.COMSPEC
+  : /^\/(?:[^/]+\/)*sh$/
+
 const npmConfig = {
   config: {
     'ignore-scripts': false,
@@ -61,7 +65,7 @@ t.test('npm edit', async t => {
   const scriptArgs = isCmdRe.test(scriptShell)
     ? ['/d', '/s', '/c', 'testinstall']
     : ['-c', 'testinstall']
-  spawk.spawn(scriptShell, scriptArgs, { cwd: semverPath })
+  spawk.spawn(shellMatcher, scriptArgs, { cwd: semverPath })
 
   const inputEvents = []
   const inputListener = (level) => inputEvents.push(level)
@@ -83,7 +87,7 @@ t.test('rebuild failure', async t => {
   const scriptArgs = isCmdRe.test(scriptShell)
     ? ['/d', '/s', '/c', 'testinstall']
     : ['-c', 'testinstall']
-  spawk.spawn(scriptShell, scriptArgs, { cwd: semverPath }).exit(1).stdout('test error')
+  spawk.spawn(shellMatcher, scriptArgs, { cwd: semverPath }).exit(1).stdout('test error')
   await t.rejects(
     npm.exec('edit', ['semver']),
     { message: 'command failed' }
@@ -118,7 +122,7 @@ t.test('npm edit editor has flags', async t => {
   const scriptArgs = isCmdRe.test(scriptShell)
     ? ['/d', '/s', '/c', 'testinstall']
     : ['-c', 'testinstall']
-  spawk.spawn(scriptShell, scriptArgs, { cwd: semverPath })
+  spawk.spawn(shellMatcher, scriptArgs, { cwd: semverPath })
 
   await npm.exec('edit', ['semver'])
 })
