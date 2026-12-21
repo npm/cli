@@ -1429,10 +1429,11 @@ class Node {
   }
 
   updateOverridesEdgeInRemoved (otherOverrideSet) {
-    // If this edge's overrides isn't equal to this node's overrides, then removing it won't change newOverrideSet later.
-    if (!this.overrides || !this.overrides.isEqual(otherOverrideSet)) {
+    if (!this.overrides || !otherOverrideSet) {
       return false
     }
+    // Compatible scopes can share a common ancestor that matches neither edge.
+    // Removing either edge can make the remaining scope more specific again.
     let newOverrideSet
     for (const edge of this.edgesIn) {
       if (newOverrideSet && edge.overrides) {
