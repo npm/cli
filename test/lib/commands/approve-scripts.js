@@ -1049,6 +1049,42 @@ t.test('approve-scripts <pkg> under linked strategy without resolved URLs approv
 })
 
 for (const state of ['missing', 'stale']) {
+  t.test(`approve-scripts pins a linked store package with a ${state} hidden lockfile`, async t => {
+    const { npm, prefix } = await mockNpm(t, {
+      prefixDir: setupLinkedProject(t),
+      config: { 'install-strategy': 'linked' },
+    })
+
+    const hidden = resolve(prefix, 'node_modules', '.package-lock.json')
+    if (state === 'missing') {
+      fs.unlinkSync(hidden)
+    } else {
+      fs.utimesSync(hidden, new Date(0), new Date(0))
+    }
+
+    await npm.exec('approve-scripts', ['canvas'])
+
+    const pkg = JSON.parse(fs.readFileSync(resolve(prefix, 'package.json'), 'utf8'))
+    t.strictSame(pkg.allowScripts, { 'canvas@1.0.0': true })
+  })
+
+  t.test(`an existing linked pin matches with a ${state} hidden lockfile`, async t => {
+    const { npm, joinedOutput, prefix } = await mockNpm(t, {
+      prefixDir: setupLinkedProject(t, { allowScripts: { 'canvas@1.0.0': true } }),
+      config: { 'install-strategy': 'linked', 'allow-scripts-pending': true },
+    })
+
+    const hidden = resolve(prefix, 'node_modules', '.package-lock.json')
+    if (state === 'missing') {
+      fs.unlinkSync(hidden)
+    } else {
+      fs.utimesSync(hidden, new Date(0), new Date(0))
+    }
+
+    await npm.exec('approve-scripts', [])
+    t.match(joinedOutput(), /No packages with unreviewed install scripts/)
+  })
+
   t.test(`prune keeps denies with a ${state} hidden lockfile`, async t => {
     // With no trusted version, the versioned deny still blocks at runtime, so prune must fail closed and keep it instead of flipping the effective policy to allowed (npm/cli#9941 review).
     const Arborist = require('@npmcli/arborist')
@@ -1059,7 +1095,7 @@ for (const state of ['missing', 'stale']) {
     }
 
     const { npm, prefix } = await mockNpm(t, {
-      prefixDir: setupLinkedProject(t, { allowScripts }),
+      prefixDir: setupLinkedProject(t, { allowScripts, noResolved: true }),
       config: { 'install-strategy': 'linked' },
     })
 

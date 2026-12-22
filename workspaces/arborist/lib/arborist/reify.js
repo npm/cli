@@ -960,6 +960,12 @@ module.exports = cls => class Reifier extends cls {
     }
     for (const node of nodes) {
       meta.add(node)
+      // meta.add skips Links into .store so their target's lockfile metadata
+      // stays intact, but the hidden lockfile still records the on-disk link.
+      if (node.isLink) {
+        const loc = relpath(path, node.path)
+        meta.data.packages[loc] = Shrinkwrap.metaFromNode(node, path, this.options)
+      }
     }
     for (const loc of containers) {
       meta.data.packages[loc] = {}
