@@ -69,6 +69,74 @@ t.test('config ignores workspaces', async t => {
   )
 })
 
+t.test('config in a workspace', async t => {
+  const rootNpmrc = 'registry=https://root.example/\n'
+  const mockWorkspace = (t, config) => loadMockNpm(t, {
+    prefixDir: {
+      '.npmrc': rootNpmrc,
+      'package.json': JSON.stringify({
+        name: 'root',
+        workspaces: ['packages/*'],
+        publishConfig: { tag: 'root-tag' },
+      }),
+      packages: {
+        a: {
+          'package.json': JSON.stringify({
+            name: 'a',
+            version: '1.0.0',
+            publishConfig: { tag: 'a-tag' },
+          }),
+        },
+        b: { 'package.json': JSON.stringify({ name: 'b', version: '1.0.0' }) },
+      },
+    },
+    chdir: ({ prefix }) => join(prefix, 'packages', 'a'),
+    config,
+  })
+
+  const reads = [
+    ['config', 'get', 'registry'],
+    ['config', 'get'],
+    ['config', 'list'],
+    ['config', 'ls'],
+    ['get', 'registry'],
+    ['get'],
+  ]
+  for (const [cmd, ...args] of reads) {
+    await t.test([cmd, ...args].join(' '), async t => {
+      const { npm, joinedOutput } = await mockWorkspace(t)
+      await npm.exec(cmd, args)
+      t.match(joinedOutput(), 'https://root.example/', 'reads the config of the workspace root')
+    })
+  }
+
+  const writes = [
+    ['config', 'set', 'fund=false'],
+    ['config', 'delete', 'registry'],
+    ['config', 'rm', 'registry'],
+    ['config', 'del', 'registry'],
+    ['config', 'edit'],
+    ['config', 'fix'],
+    ['config'],
+    ['set', 'fund=false'],
+  ]
+  for (const [cmd, ...args] of writes) {
+    await t.test([cmd, ...args].join(' '), async t => {
+      const { npm, prefix } = await mockWorkspace(t, { location: 'project' })
+      await t.rejects(npm.exec(cmd, args), { code: 'ENOWORKSPACES' })
+      t.equal(await fs.readFile(join(prefix, '.npmrc'), 'utf8'), rootNpmrc, 'did not write')
+    })
+  }
+
+  await t.test('config list shows publishConfig of the workspace', async t => {
+    const { npm, joinedOutput } = await mockWorkspace(t)
+    await npm.exec('config', ['list'])
+    t.match(joinedOutput(), `"publishConfig" from ${join(npm.prefix, 'packages', 'a', 'package.json')}`)
+    t.match(joinedOutput(), 'tag = "a-tag"')
+    t.notMatch(joinedOutput(), 'root-tag')
+  })
+})
+
 t.test('config list', async t => {
   const { npm, joinedOutput } = await loadMockNpm(t, {
     prefixDir: {
