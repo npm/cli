@@ -30,6 +30,7 @@ const fromPath = require('../from-path.js')
 const calcDepFlags = require('../calc-dep-flags.js')
 const { isReleaseAgeExcluded, trustedSpecName } = require('../release-age-exclude.js')
 const { resolvePatchedDependencies } = require('../patched-dependencies.js')
+const { isScriptAllowed } = require('../script-allowed.js')
 const PackageExtensions = require('../package-extensions.js')
 const NpmExtension = require('../npm-extension.js')
 const { hasExtensionFile } = require('../npm-extension.js')
@@ -1045,9 +1046,16 @@ This is a one-time fix-up, please be patient...
       await cacache.tmp.withTmp(this.cache, opt, async path => {
         const isRegistry = isRegistryResolvedTarball(node, this.options)
         const resolved = registryResolved(node.resolved, this.options)
+        // A git dependency's `prepare` runs inside pacote while it packs the clone.
+        // Apply the allowScripts gate here too, because this runs before rebuild.
+        const gitScriptsBlocked = npa(resolved).type === 'git' &&
+          !this.options.dangerouslyAllowAllScripts &&
+          !node.isWorkspace &&
+          isScriptAllowed(node.target, this.options.allowScripts) !== true
 
         await pacote.extract(resolved, path, {
           ...opt,
+          ...(gitScriptsBlocked ? { ignoreScripts: true } : {}),
           Arborist,
           resolved,
           integrity: node.integrity,
