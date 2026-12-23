@@ -5469,6 +5469,167 @@ t.test('peerOptional skips dedupe shortcut when update.names includes the dep', 
   t.equal(peerOptEdge.to?.version, '30.0.0', 'peerOptional jest-util refetched to @30, not deduped to @29')
 })
 
+t.test('repairs a loaded lockfile through links (npm/cli#4834)', async t => {
+  // A Link has no edgesOut, so the walk that looks for missing and invalid edges in a loaded lockfile has to step through to the link's target.
+  const setup = async (t, { rootPkg, wsPkg, overrides }) => {
+    const registry = createRegistry(t, false)
+    const packuments = {
+      bar: registry.packuments([{ version: '1.0.0', dependencies: { baz: '^1.0.0' } }], 'bar'),
+      baz: registry.packuments(['1.0.0', '2.0.0'], 'baz'),
+      qux: registry.packuments([{ version: '1.0.0', dependencies: { bar: '1.0.0' } }], 'qux'),
+      opt: registry.packuments([{ version: '1.0.0', optionalDependencies: { baz: '^1.0.0' } }], 'opt'),
+    }
+    for (const [name, versions] of Object.entries(packuments)) {
+      const manifest = registry.manifest({ name, packuments: versions })
+      registry.nock.get(`/${name}`).times(3).optionally().reply(200, manifest)
+    }
+    const path = t.testdir({
+      'package.json': JSON.stringify({ ...rootPkg, overrides }),
+      ws: { 'package.json': JSON.stringify(wsPkg) },
+    })
+    const tree = await buildIdeal(path)
+    await tree.meta.save()
+    return path
+  }
+
+  const writePkg = (path, pkg) =>
+    fs.writeFileSync(join(path, 'package.json'), JSON.stringify(pkg))
+
+  const dropFromLock = (t, path, location) => {
+    const file = join(path, 'package-lock.json')
+    const lock = JSON.parse(fs.readFileSync(file, 'utf8'))
+    t.ok(lock.packages[location], `${location} was locked`)
+    delete lock.packages[location]
+    fs.writeFileSync(file, JSON.stringify(lock))
+  }
+
+  const versions = (tree, name) =>
+    [...tree.inventory.query('name', name)].map(node => node.version)
+
+  const wsPkg = { name: 'ws', version: '1.0.0', dependencies: { bar: '1.0.0' } }
+  const roots = {
+    workspace: { name: 'root', version: '1.0.0', workspaces: ['ws'] },
+    'file: dep': { name: 'root', version: '1.0.0', dependencies: { ws: 'file:ws' } },
+  }
+
+  for (const [type, rootPkg] of Object.entries(roots)) {
+    t.test(`${type}: applies an override added after the lockfile was written`, async t => {
+      const path = await setup(t, { rootPkg, wsPkg })
+      writePkg(path, { ...rootPkg, overrides: { baz: '2.0.0' } })
+
+      const tree = await buildIdeal(path)
+      t.strictSame(versions(tree, 'baz'), ['2.0.0'], 'locked version was replaced')
+      t.ok(tree.children.get('bar').edgesOut.get('baz').valid, 'edge is valid')
+    })
+
+    t.test(`${type}: drops an override removed after the lockfile was written`, async t => {
+      const path = await setup(t, { rootPkg, wsPkg, overrides: { baz: '2.0.0' } })
+      writePkg(path, rootPkg)
+
+      const tree = await buildIdeal(path)
+      t.strictSame(versions(tree, 'baz'), ['1.0.0'], 'version matches the original spec again')
+    })
+
+    t.test(`${type}: restores a transitive dep missing from the lockfile`, async t => {
+      const path = await setup(t, { rootPkg, wsPkg })
+      dropFromLock(t, path, 'node_modules/baz')
+
+      const tree = await buildIdeal(path)
+      t.strictSame(versions(tree, 'baz'), ['1.0.0'], 'missing dep was added')
+    })
+  }
+
+  t.test('restores an optional transitive dep missing from the lockfile', async t => {
+    const rootPkg = roots.workspace
+    const path = await setup(t, { rootPkg, wsPkg: { ...wsPkg, dependencies: { opt: '1.0.0' } } })
+    dropFromLock(t, path, 'node_modules/baz')
+
+    const tree = await buildIdeal(path)
+    t.strictSame(versions(tree, 'baz'), ['1.0.0'], 'missing optional dep was added')
+  })
+
+  t.test('applies overrides below a dep added to the workspace after the lockfile was written', async t => {
+    const rootPkg = roots.workspace
+    const overrides = { baz: '2.0.0' }
+    const path = await setup(t, { rootPkg, wsPkg: { name: 'ws', version: '1.0.0' }, overrides })
+    writePkg(join(path, 'ws'), wsPkg)
+
+    const tree = await buildIdeal(path)
+    t.strictSame(versions(tree, 'baz'), ['2.0.0'], 'override reached the added subtree')
+  })
+
+  t.test('applies overrides below a dep that was itself missing from the lockfile', async t => {
+    // the override cannot match anything in the loaded tree, so it has to be forwarded before qux is repaired
+    const rootPkg = roots.workspace
+    const overrides = { baz: '2.0.0' }
+    const path = await setup(t, { rootPkg, wsPkg: { ...wsPkg, dependencies: { qux: '1.0.0' } }, overrides })
+    dropFromLock(t, path, 'node_modules/bar')
+    dropFromLock(t, path, 'node_modules/baz')
+
+    const tree = await buildIdeal(path)
+    t.strictSame(versions(tree, 'baz'), ['2.0.0'], 'override reached the restored subtree')
+  })
+
+  t.test('trusts the lockfile behind links when not saving, unless a change is requested', async t => {
+    const path = await setup(t, { rootPkg: roots.workspace, wsPkg })
+    dropFromLock(t, path, 'node_modules/baz')
+
+    // this is what npm ci does
+    const trusted = await buildIdeal(path, { save: false })
+    t.strictSame(versions(trusted, 'baz'), [], 'locked deps were left alone')
+
+    const changed = await buildIdeal(path, { save: false, add: ['qux@1.0.0'] })
+    t.strictSame(versions(changed, 'baz'), ['1.0.0'], 'missing dep was added')
+  })
+
+  t.test('works when the project root is a symlink', async t => {
+    const rootPkg = { name: 'root', version: '1.0.0', dependencies: { bar: '1.0.0' } }
+    const path = await setup(t, { rootPkg, wsPkg })
+    writePkg(path, { ...rootPkg, overrides: { baz: '2.0.0' } })
+    const link = `${path}-link`
+    fs.symlinkSync(path, link, 'junction')
+    t.teardown(() => fs.unlinkSync(link))
+
+    const tree = await buildIdeal(link)
+    t.strictSame(versions(tree, 'baz'), ['2.0.0'], 'locked version was replaced')
+  })
+
+  t.test('only repairs link targets outside the root when following links', async t => {
+    const registry = createRegistry(t, false)
+    const bar = registry.manifest({
+      name: 'bar',
+      packuments: registry.packuments([{ version: '1.0.0', dependencies: { baz: '^1.0.0' } }], 'bar'),
+    })
+    const baz = registry.manifest({ name: 'baz', packuments: registry.packuments(['1.0.0'], 'baz') })
+    await registry.package({ manifest: bar })
+    // once for the initial build, and once for the repair when following links
+    await registry.package({ manifest: baz, times: 2 })
+
+    const dir = t.testdir({
+      project: {
+        'package.json': JSON.stringify({
+          name: 'root',
+          version: '1.0.0',
+          dependencies: { ext: 'file:../ext' },
+        }),
+      },
+      ext: {
+        'package.json': JSON.stringify({ name: 'ext', version: '1.0.0', dependencies: { bar: '1.0.0' } }),
+      },
+    })
+    const path = join(dir, 'project')
+    const first = await buildIdeal(path, { follow: true })
+    await first.meta.save()
+    dropFromLock(t, path, '../ext/node_modules/baz')
+
+    const ignored = await buildIdeal(path)
+    t.strictSame(versions(ignored, 'baz'), [], 'external target was left alone')
+
+    const followed = await buildIdeal(path, { follow: true })
+    t.strictSame(versions(followed, 'baz'), ['1.0.0'], 'external target was repaired')
+  })
+})
+
 t.test('overrides with bundledDependencies', async t => {
   t.test('does not infinite loop with bundledDependencies and overrides', async t => {
     // https://github.com/npm/cli/issues/9227

@@ -492,11 +492,28 @@ module.exports = cls => class IdealTreeBuilder extends cls {
       })
 
       .then(tree => {
+        // When we're neither saving nor changing anything (e.g. npm ci), trust the lockfile for peerOptional deps and for deps behind links.
+        const trustLockfile = this.options.save === false && !this.#requestedTreeMutation
+
         // search the virtual tree for missing/invalid edges, if any are found add their source to
         // the depsQueue so that we'll fix it later
         depth({
           tree,
           getChildren: (node) => {
+            // A Link has no edgesOut, so step through to its target to reach the deps behind workspaces and file: links (npm/cli#4834).
+            // As in #resolveLinks, a target outside the root is somebody else's problem unless we're following links.
+            if (node.isLink) {
+              const { target } = node
+              const external = !target.isDescendantOf(tree.target)
+              if (trustLockfile || external && !this.#follow) {
+                return []
+              }
+              // The target may now be queued before #resolveLinks sees it, so forward the link's overrides here too.
+              if (node.overrides) {
+                target.updateOverridesEdgeInAdded(node.overrides)
+              }
+              return [target]
+            }
             const children = []
             for (const edge of node.edgesOut.values()) {
               children.push(edge.to)
@@ -506,9 +523,7 @@ module.exports = cls => class IdealTreeBuilder extends cls {
           filter: node => node,
           visit: node => {
             for (const edge of node.edgesOut.values()) {
-              const skipPeerOptional = edge.type === 'peerOptional' &&
-                this.options.save === false &&
-                !this.#requestedTreeMutation
+              const skipPeerOptional = edge.type === 'peerOptional' && trustLockfile
               if (!skipPeerOptional && (!edge.to || !edge.valid)) {
                 this.#depsQueue.push(node)
                 break // no need to continue the loop after the first hit
