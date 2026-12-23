@@ -276,6 +276,12 @@ module.exports = cls => class ActualLoader extends cls {
     }
 
     root.replace(this.#actualTree)
+    // the global root can be a Link, whose target has the children
+    if (this.options.global && root.isRoot) {
+      for (const node of this.#actualTree.target.children.values()) {
+        node.parent = root.target
+      }
+    }
     for (const node of this.#actualTree.fsChildren) {
       node.root = this.#transplantFilter(node) ? root : null
     }
