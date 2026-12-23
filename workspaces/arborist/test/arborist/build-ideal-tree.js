@@ -4479,6 +4479,58 @@ t.test('overrides', async t => {
       'workspace target inherits root overrides via link propagation'
     )
   })
+
+  t.test('does not leak scoped override when overridden parent is replaced — npm/cli#10511', async t => {
+    const registry = createRegistry(t, false)
+    const aPackuments = registry.packuments([
+      { version: '1.1.0' },
+      { version: '2.1.0', dependencies: { b: '^1.0.0' } },
+    ], 'a')
+    const aManifest = registry.manifest({ name: 'a', packuments: aPackuments })
+    const bPackuments = registry.packuments([
+      { version: '1.1.0', dependencies: { e: '^2.0.0' } },
+    ], 'b')
+    const bManifest = registry.manifest({ name: 'b', packuments: bPackuments })
+    const ePackuments = registry.packuments(['1.1.0', '2.1.0'], 'e')
+    const eManifest = registry.manifest({ name: 'e', packuments: ePackuments })
+    await registry.package({ manifest: aManifest, times: 2 })
+    await registry.package({ manifest: bManifest })
+    await registry.package({ manifest: eManifest })
+
+    const dir = t.testdir({
+      'package.json': JSON.stringify({
+        name: 'repro',
+        version: '1.0.0',
+        dependencies: {
+          a: '>=2.0.0',
+        },
+      }),
+    })
+
+    const tree1 = await buildIdeal(dir)
+    await tree1.meta.save()
+
+    fs.writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name: 'repro',
+      version: '1.0.0',
+      dependencies: {
+        a: '^1.0.0',
+        b: '^1.0.0',
+      },
+      overrides: {
+        'a@^1.0.0': {
+          e: '^1.0.0',
+        },
+      },
+    }))
+
+    const tree2 = await buildIdeal(dir)
+
+    t.equal(tree2.children.get('a').version, '1.1.0', 'a replaced with 1.1.0')
+    t.equal(tree2.children.get('b').version, '1.1.0', 'b remains at 1.1.0')
+    t.equal(tree2.children.get('e').version, '2.1.0', 'e is not downgraded by detached a override')
+    t.ok(tree2.children.get('b').edgesOut.get('e').valid, 'b -> e edge is valid')
+  })
 })
 
 t.test('store files with a custom indenting', async t => {

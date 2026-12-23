@@ -319,6 +319,13 @@ class Edge {
   reload (hard = false) {
     this.#explanation = null
 
+    const newTo = this.#from?.resolve(this.#name)
+    if (newTo !== this.#to && this.#to) {
+      // Detach from the old target before mutating or deleting this.overrides
+      // so deleteEdgeIn sees the override set that applied to that target.
+      this.#to.deleteEdgeIn(this)
+    }
+
     let needToUpdateOverrideSet = false
     let newOverrideSet
     let oldOverrideSet
@@ -334,11 +341,7 @@ class Edge {
     } else {
       delete this.overrides
     }
-    const newTo = this.#from?.resolve(this.#name)
     if (newTo !== this.#to) {
-      if (this.#to) {
-        this.#to.deleteEdgeIn(this)
-      }
       this.#to = newTo
       this.#error = null
       if (this.#to) {
