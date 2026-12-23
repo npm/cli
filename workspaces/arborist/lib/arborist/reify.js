@@ -512,6 +512,7 @@ module.exports = cls => class Reifier extends cls {
     // find all the nodes that need to change between the actual
     // and ideal trees.
     this.diff = Diff.calculate({
+      binLinks: this.options.binLinks,
       omit: this.#omit,
       filterNodes,
       actual: this.#linkedActualForDiff || this.actualTree,
