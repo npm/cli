@@ -7,6 +7,7 @@ const getTempDir = () => fs.realpathSync(os.tmpdir())
 
 const t = require('tap')
 
+let mockMkdir
 let mockMkdirSync
 let mockStat
 let mockUtimes
@@ -15,6 +16,9 @@ let onExitHandler
 const withLock = t.mock('../lib/with-lock.js', {
   // make various fs things mockable, but default to the real implementation
   'node:fs/promises': {
+    mkdir: async (...args) => {
+      return await (mockMkdir?.(...args) ?? fs.promises.mkdir(...args))
+    },
     stat: async (...args) => {
       return await (mockStat?.(...args) ?? fs.promises.stat(...args))
     },
@@ -36,6 +40,7 @@ const withLock = t.mock('../lib/with-lock.js', {
 })
 
 t.beforeEach(() => {
+  mockMkdir = undefined
   mockMkdirSync = undefined
   mockStat = undefined
   mockUtimes = undefined
@@ -336,6 +341,31 @@ t.test('lock released during maintenance', async (t) => {
   await setTimeout(2000)
   t.equal(await lockPromise, 'test value', 'should acquire the lock')
   t.equal(utimesCalls, 0, 'should never call utimes')
+})
+
+t.test('exit at the first yield after lock creation', async (t) => {
+  const lockPath = path.join(fs.mkdtempSync(path.join(getTempDir(), 'test-')), 'concurrency.lock')
+  // Model a directory that exists before the mkdir promise resumes its caller.
+  mockMkdirSync = (dir) => {
+    fs.mkdirSync(dir)
+    queueMicrotask(() => {
+      onExitHandler()
+      t.notOk(fs.existsSync(dir), 'exit handler removed the newly created lock')
+    })
+  }
+
+  // If lock creation reverts to async mkdir, queue exit before the caller resumes.
+  mockMkdir = async (...args) => mockMkdirSync(...args)
+
+  // Let the queued exit handler run before checking the directory.
+  mockStat = async (dir) => {
+    await Promise.resolve()
+    return fs.promises.stat(dir)
+  }
+
+  await t.rejects(withLock(lockPath, () => {
+    t.fail('callback should not have run after the lock was removed')
+  }), { code: 'ECOMPROMISED' })
 })
 
 t.test('onExit handler', async (t) => {
