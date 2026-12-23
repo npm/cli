@@ -11,7 +11,8 @@ const { existsSync } = require('node:fs')
 const ssri = require('ssri')
 
 class Diff {
-  constructor ({ actual, ideal, filterSet, omit }) {
+  constructor ({ actual, ideal, filterSet, omit, binLinks = true }) {
+    this.binLinks = binLinks
     this.omit = omit
     this.filterSet = filterSet
     this.children = []
@@ -36,6 +37,7 @@ class Diff {
     ideal,
     filterNodes = [],
     omit = new Set(),
+    binLinks,
   }) {
     // if there's a filterNode, then:
     // - get the path from the root to the filterNode.  The root or
@@ -100,14 +102,14 @@ class Diff {
     }
 
     return depth({
-      tree: new Diff({ actual, ideal, filterSet, omit }),
+      tree: new Diff({ actual, ideal, filterSet, omit, binLinks }),
       getChildren,
       leave,
     })
   }
 }
 
-const getAction = ({ actual, ideal }) => {
+const getAction = ({ actual, ideal, binLinks }) => {
   if (!ideal) {
     return 'REMOVE'
   }
@@ -140,7 +142,7 @@ const getAction = ({ actual, ideal }) => {
     return 'CHANGE'
   }
 
-  const binsExist = ideal.binPaths.every((path) => existsSync(path))
+  const binsExist = !binLinks || ideal.binPaths.every((path) => existsSync(path))
 
   // top nodes, links, and git deps won't have integrity, but do have resolved
   // if neither node has integrity, the bins exist, and either (a) neither
@@ -200,6 +202,7 @@ const getChildren = diff => {
     removed,
     filterSet,
     omit,
+    binLinks,
   } = diff
 
   // Note: we DON'T diff fsChildren themselves, because they are either
@@ -221,6 +224,7 @@ const getChildren = diff => {
       removed,
       filterSet,
       omit,
+      binLinks,
     })
   }
 
@@ -239,6 +243,7 @@ const diffNode = ({
   removed,
   filterSet,
   omit,
+  binLinks,
 }) => {
   if (filterSet.size && !(filterSet.has(ideal) || filterSet.has(actual))) {
     return
@@ -256,7 +261,7 @@ const diffNode = ({
     return
   }
 
-  const action = getAction({ actual, ideal })
+  const action = getAction({ actual, ideal, binLinks })
 
   // if it's a match, then get its children
   // otherwise, this is the child diff node
@@ -264,7 +269,7 @@ const diffNode = ({
     if (action === 'REMOVE') {
       removed.push(actual)
     }
-    children.push(new Diff({ actual, ideal, filterSet, omit }))
+    children.push(new Diff({ actual, ideal, filterSet, omit, binLinks }))
   } else {
     unchanged.push(ideal)
     // !*! Weird dirty hack warning !*!
@@ -304,6 +309,7 @@ const diffNode = ({
       removed,
       filterSet,
       omit,
+      binLinks,
     }))
   }
 }

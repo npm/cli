@@ -1386,6 +1386,24 @@ t.test('bin links adding and removing', t => {
     .then(() => t.throws(() => fs.statSync(rbin))) // should be gone
 })
 
+t.test('repeat a local install without bin links', async t => {
+  const path = t.testdir({ 'package.json': '{}' })
+  createRegistry(t, true)
+  const binDir = resolve(path, 'node_modules/.bin')
+  const opts = { add: ['semver@6.3.0'], binLinks: false }
+  await reify(path, opts)
+  t.notOk(fs.existsSync(binDir), 'the first install skips bin links')
+
+  const arb = newArb({ path, ...opts })
+  await arb.reify(opts)
+  t.equal(arb.diff.children.length, 0, 'the installed package is unchanged')
+  t.notOk(fs.existsSync(binDir), 'the second install leaves the bin directory absent')
+
+  await reify(path)
+  const bin = resolve(binDir, process.platform === 'win32' ? 'semver.cmd' : 'semver')
+  t.ok(fs.existsSync(bin), 'enabling bin links restores the missing bin')
+})
+
 t.test('global style', t => {
   const path = t.testdir()
   createRegistry(t, true)
