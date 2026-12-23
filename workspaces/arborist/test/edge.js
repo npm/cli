@@ -1303,3 +1303,112 @@ t.test('overrides and bundled deps in satisfiedBy', t => {
   delete a.overrides
   t.end()
 })
+
+t.test('reload calls deleteEdgeIn before updating or deleting overrides', t => {
+  const overridesA = new OverrideSet({ overrides: { b: { c: '1.0.0' } } })
+  const overridesB = new OverrideSet({ overrides: { b: { c: '2.0.0' } } })
+
+  t.test('when parent overrides are removed', t => {
+    const observed = []
+    let targetResolved = true
+    const target = {
+      name: 'b',
+      edgesIn: new Set(),
+      addEdgeIn (edge) {
+        this.edgesIn.add(edge)
+      },
+      deleteEdgeIn (edge) {
+        observed.push(edge.overrides)
+        this.edgesIn.delete(edge)
+      },
+    }
+    const from = {
+      name: 'a',
+      edgesOut: new Map(),
+      overrides: overridesA,
+      resolve (n) {
+        return n === 'b' && targetResolved ? target : null
+      },
+      addEdgeOut (edge) {
+        this.edgesOut.set(edge.name, edge)
+      },
+    }
+
+    const edge = new Edge({
+      from,
+      type: 'prod',
+      name: 'b',
+      spec: '^1.0.0',
+      overrides: overridesA.getEdgeRule({ name: 'b', spec: '^1.0.0' }),
+    })
+    t.equal(edge.to, target, 'edge resolves to target initially')
+
+    delete from.overrides
+    targetResolved = false
+    edge.reload()
+
+    t.equal(observed.length, 1, 'deleteEdgeIn called once')
+    t.equal(observed[0]?.key, 'b', 'deleteEdgeIn saw the previous edge overrides')
+    t.notOk(edge.overrides, 'edge overrides deleted after detaching from previous target')
+    t.end()
+  })
+
+  t.test('when parent overrides change to a different set', t => {
+    const observed = []
+    let currentTarget
+    const firstTarget = {
+      name: 'b',
+      edgesIn: new Set(),
+      addEdgeIn (edge) {
+        this.edgesIn.add(edge)
+      },
+      deleteEdgeIn (edge) {
+        observed.push(edge.overrides)
+        this.edgesIn.delete(edge)
+      },
+    }
+    const secondTarget = {
+      name: 'b',
+      edgesIn: new Set(),
+      addEdgeIn (edge) {
+        this.edgesIn.add(edge)
+      },
+      deleteEdgeIn (edge) {
+        this.edgesIn.delete(edge)
+      },
+    }
+    currentTarget = firstTarget
+
+    const from = {
+      name: 'a',
+      edgesOut: new Map(),
+      overrides: overridesA,
+      resolve (n) {
+        return n === 'b' ? currentTarget : null
+      },
+      addEdgeOut (edge) {
+        this.edgesOut.set(edge.name, edge)
+      },
+    }
+
+    const edge = new Edge({
+      from,
+      type: 'prod',
+      name: 'b',
+      spec: '^1.0.0',
+      overrides: overridesA.getEdgeRule({ name: 'b', spec: '^1.0.0' }),
+    })
+    const initialOverrides = edge.overrides
+
+    from.overrides = overridesB
+    currentTarget = secondTarget
+    edge.reload()
+
+    t.equal(observed.length, 1, 'deleteEdgeIn called once on first target')
+    t.equal(observed[0], initialOverrides, 'deleteEdgeIn saw the previous override set')
+    t.equal(edge.overrides.children.get('c').value, '2.0.0', 'edge updated to new override set')
+    t.end()
+  })
+
+  t.end()
+})
