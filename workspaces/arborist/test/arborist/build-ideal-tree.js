@@ -4479,6 +4479,71 @@ t.test('overrides', async t => {
       'workspace target inherits root overrides via link propagation'
     )
   })
+
+  t.test('root override applies to a workspace dependency with a stale lockfile', async t => {
+    const registry = createRegistry(t, false)
+    const bPackuments = registry.packuments(['1.1.0', '2.0.0'], 'b')
+    const bManifest = registry.manifest({ name: 'b', packuments: bPackuments })
+    const cPackuments = registry.packuments(['1.0.0', '1.1.0'], 'c')
+    const cManifest = registry.manifest({ name: 'c', packuments: cPackuments })
+    await registry.package({ manifest: bManifest, times: 2 })
+    await registry.package({ manifest: cManifest })
+
+    const path = t.testdir({
+      'package.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        workspaces: ['packages/w1'],
+        dependencies: { b: '^1.0.0' },
+        overrides: { c: '1.0.0' },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'root',
+            version: '1.0.0',
+            workspaces: ['packages/w1'],
+          },
+          'node_modules/w1': {
+            resolved: 'packages/w1',
+            link: true,
+          },
+          'packages/w1': {
+            name: 'w1',
+            version: '1.0.0',
+          },
+        },
+      }),
+      packages: {
+        w1: {
+          'package.json': JSON.stringify({
+            name: 'w1',
+            version: '1.0.0',
+            dependencies: {
+              b: '2.0.0',
+              c: '^1.0.0',
+            },
+          }),
+        },
+      },
+    })
+
+    const tree = await buildIdeal(path)
+
+    t.equal(
+      tree.children.get('c').package.version,
+      '1.0.0',
+      'root override forces c to 1.0.0'
+    )
+    const w1Target = tree.children.get('w1').target
+    const cEdge = w1Target.edgesOut.get('c')
+    t.equal(cEdge.to.version, '1.0.0', 'workspace c resolves to the overridden version')
+    t.equal(cEdge.valid, true, 'workspace c edge is valid')
+  })
 })
 
 t.test('store files with a custom indenting', async t => {

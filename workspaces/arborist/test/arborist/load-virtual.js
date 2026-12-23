@@ -288,3 +288,56 @@ t.test('error when link target is missing', async t => {
     message: /Missing target in lock file:.*but does not exist/,
   })
 })
+
+t.test('load stale workspace lockfile forwards root overrides', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      workspaces: ['packages/w1'],
+      dependencies: { b: '^1.0.0' },
+      overrides: { c: '1.0.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'root',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'root',
+          version: '1.0.0',
+          workspaces: ['packages/w1'],
+        },
+        'node_modules/w1': {
+          resolved: 'packages/w1',
+          link: true,
+        },
+        'packages/w1': {
+          name: 'w1',
+          version: '1.0.0',
+        },
+      },
+    }),
+    packages: {
+      w1: {
+        'package.json': JSON.stringify({
+          name: 'w1',
+          version: '1.0.0',
+          dependencies: {
+            b: '2.0.0',
+            c: '^1.0.0',
+          },
+        }),
+      },
+    },
+  })
+
+  const tree = await loadVirtual(path)
+  const w1Target = tree.children.get('w1').target
+  const cEdge = w1Target.edgesOut.get('c')
+
+  t.ok(w1Target.overrides, 'workspace target received root overrides')
+  t.equal(cEdge.rawSpec, '^1.0.0', 'workspace edge keeps its original spec')
+  t.equal(cEdge.spec, '1.0.0', 'workspace edge spec is overridden to 1.0.0')
+})
