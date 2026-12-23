@@ -1945,6 +1945,42 @@ t.test('warn and correct if damaged data in lockfile', async t => {
   })
 })
 
+t.test('global update of a package that is not installed, through a symlink', async t => {
+  const path = t.testdir({
+    real: {
+      node_modules: {
+        abbrev: { 'package.json': JSON.stringify({ name: 'abbrev', version: '1.0.0' }) },
+      },
+    },
+    link: t.fixture('symlink', 'real'),
+  })
+  createRegistry(t, false)
+  await reify(resolve(path, 'link'), { global: true, update: ['once'] })
+  t.strictSame(fs.readdirSync(resolve(path, 'real/node_modules')), ['abbrev'])
+})
+
+t.test('global link to a package with bundled deps does not load its dev deps', async t => {
+  const path = t.testdir({
+    global: {},
+    pkg: {
+      'package.json': JSON.stringify({
+        name: 'pkg',
+        version: '1.0.0',
+        dependencies: { bundled: '1' },
+        bundleDependencies: ['bundled'],
+        devDependencies: { dev: '1' },
+      }),
+      node_modules: {
+        bundled: { 'package.json': JSON.stringify({ name: 'bundled', version: '1.0.0' }) },
+        dev: { 'package.json': JSON.stringify({ name: 'dev', version: '1.0.0' }) },
+      },
+    },
+  })
+  createRegistry(t, false)
+  const tree = await reify(resolve(path, 'global'), { global: true, add: [`file:${path}/pkg`] })
+  t.equal(tree.inventory.query('name', 'dev').size, 0)
+})
+
 t.test('properly update one module when multiple are present', async t => {
   const path = t.testdir({})
   createRegistry(t, true)
