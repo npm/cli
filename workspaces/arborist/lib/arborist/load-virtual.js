@@ -193,7 +193,11 @@ To fix:
       // we always need to read the package.json for link targets
       // outside node_modules because they can be changed by the local user
       if (!link.target.parent) {
-        await PackageJson.normalize(link.realpath).then(p => link.target.package = p.content).catch(() => null)
+        await PackageJson.normalize(link.realpath).then(p => {
+          link.target.package = p.content
+          link.recalculateOutEdgesOverrides()
+          return null
+        }).catch(() => null)
       }
     }
   }
