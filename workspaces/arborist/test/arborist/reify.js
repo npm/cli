@@ -1508,6 +1508,51 @@ t.test('workspaces', async t => {
     })
   })
 
+  await t.test('omit dev-only workspace links from a filtered install', async t => {
+    createRegistry(t, false)
+    const pkg = (name, deps = {}) => ({
+      'package.json': JSON.stringify({ name, version: '1.0.0', ...deps }),
+    })
+    const install = async (opts, rootDeps = {}) => {
+      const path = t.testdir({
+        ...pkg('root', { workspaces: ['packages/*'], ...rootDeps }),
+        packages: {
+          app: pkg('app', { devDependencies: { tools: '*' } }),
+          tools: pkg('tools', { dependencies: { helper: '*' } }),
+          helper: pkg('helper'),
+          other: pkg('other', { dependencies: { tools: '*' } }),
+          both: pkg('both', { dependencies: { tools: '*' }, devDependencies: { tools: '*' } }),
+          indirect: pkg('indirect', { devDependencies: { local: 'file:../../local' } }),
+        },
+        local: pkg('local', { dependencies: { tools: '*' } }),
+      })
+      await reify(path, { workspaces: ['app'], omit: ['dev'], ...opts })
+      return fs.readdirSync(resolve(path, 'node_modules')).filter(name => name !== '.package-lock.json').sort()
+    }
+
+    t.strictSame(await install(), ['app'], 'skips the dev workspace and its dependencies')
+    t.strictSame(await install({ workspaces: ['indirect'] }), ['indirect'],
+      'skips a workspace reached through a dev dependency')
+    t.strictSame(await install({ omit: [] }), ['app', 'helper', 'tools'], 'keeps dev links by default')
+    t.strictSame(await install({ workspaces: ['app', 'tools'] }), ['app', 'helper', 'tools'],
+      'keeps explicitly selected workspaces')
+    t.strictSame(await install({ workspaces: ['app', 'other'] }), ['app', 'helper', 'other', 'tools'],
+      'keeps production dependencies of another selected workspace')
+    t.strictSame(await install({ workspaces: ['both'] }), ['both', 'helper', 'tools'],
+      'keeps a workspace also declared as a production dependency')
+    const withRoot = { includeWorkspaceRoot: true }
+    t.strictSame(await install(withRoot, { dependencies: { tools: '*' } }),
+      ['app', 'helper', 'tools'], 'keeps production dependencies of the included root')
+    t.strictSame(await install(withRoot, { dependencies: { helper: '*' } }),
+      ['app', 'helper'], 'keeps a root dependency behind an omitted workspace')
+    t.strictSame(await install(withRoot, { peerDependencies: { tools: '*' } }),
+      ['app', 'helper', 'tools'], 'keeps required peers of the included root')
+    t.strictSame(await install(withRoot, {
+      peerDependencies: { tools: '*' },
+      peerDependenciesMeta: { tools: { optional: true } },
+    }), ['app'], 'an optional peer alone does not require the workspace')
+  })
+
   await t.test('reify workspaces lockfile', async t => {
     const path = fixture(t, 'workspaces-simple')
     createRegistry(t, false)

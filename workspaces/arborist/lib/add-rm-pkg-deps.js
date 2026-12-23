@@ -102,6 +102,13 @@ const hasSubKey = (pkg, depType, name) => {
   return pkg[depType] && Object.prototype.hasOwnProperty.call(pkg[depType], name)
 }
 
+// A workspace or dev edge can shadow another declaration of the same name.
+const hasNonDevDependency = ({ package: pkg, legacyPeerDeps }, name, omit) =>
+  hasSubKey(pkg, 'dependencies', name) ||
+  !omit.has('optional') && hasSubKey(pkg, 'optionalDependencies', name) ||
+  !legacyPeerDeps && !omit.has('peer') && hasSubKey(pkg, 'peerDependencies', name) &&
+    !pkg.peerDependenciesMeta?.[name]?.optional
+
 // Removes a subkey and warns about it if it's being replaced
 const deleteSubKey = (pkg, depType, name, replacedBy) => {
   if (hasSubKey(pkg, depType, name)) {
@@ -140,4 +147,4 @@ const rm = (pkg, rm) => {
   return pkg
 }
 
-module.exports = { add, rm, saveTypeMap, hasSubKey }
+module.exports = { add, rm, saveTypeMap, hasSubKey, hasNonDevDependency }

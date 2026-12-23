@@ -9,6 +9,7 @@ const { depth } = require('treeverse')
 const { existsSync } = require('node:fs')
 
 const ssri = require('ssri')
+const { hasNonDevDependency } = require('./add-rm-pkg-deps.js')
 
 class Diff {
   constructor ({ actual, ideal, filterSet, omit }) {
@@ -46,6 +47,15 @@ class Diff {
     // - Anything outside of that set should be ignored by getChildren
     const filterSet = new Set()
     const extraneous = new Set()
+    // The root links every workspace, so the link's dev flag alone can't tell
+    // us whether it is needed by the selected workspaces.
+    const includeEdge = ({ to, from, dev, name }) => {
+      if (!to || !omit.has('dev') || !to.isWorkspace) {
+        return !!to
+      }
+      return !from.dev && (!dev || hasNonDevDependency(from, name, omit))
+    }
+
     for (const filterNode of filterNodes) {
       const { root } = filterNode
       if (root !== ideal && root !== actual) {
@@ -74,10 +84,10 @@ class Diff {
           const loc = node.location
           const idealNode = ideal.inventory.get(loc)
           const ideals = !idealNode ? []
-            : [...idealNode.edgesOut.values()].filter(e => e.to).map(e => e.to)
+            : [...idealNode.edgesOut.values()].filter(includeEdge).map(e => e.to)
           const actualNode = actual.inventory.get(loc)
           const actuals = !actualNode ? []
-            : [...actualNode.edgesOut.values()].filter(e => e.to).map(e => e.to)
+            : [...actualNode.edgesOut.values()].filter(includeEdge).map(e => e.to)
           if (actualNode) {
             for (const child of actualNode.children.values()) {
               if (child.extraneous) {
