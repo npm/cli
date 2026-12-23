@@ -32,7 +32,7 @@ const retirePath = require('../retire-path.js')
 const treeCheck = require('../tree-check.js')
 const Shrinkwrap = require('../shrinkwrap.js')
 const { defaultLockfileVersion } = Shrinkwrap
-const { saveTypeMap, hasSubKey } = require('../add-rm-pkg-deps.js')
+const { saveTypeMap, hasSubKey, hasNonDevDependency } = require('../add-rm-pkg-deps.js')
 const { IsolatedNode, IsolatedLink } = require('../isolated-classes.js')
 
 // Part of steps (steps need refactoring before we can do anything about these)
@@ -495,13 +495,15 @@ module.exports = cls => class Reifier extends cls {
         }
       }
       if (includeRootDeps) {
-        // add all non-workspace nodes to filterNodes
+        // When pruning dev links, the root may still need a workspace behind
+        // a skipped edge. Start from its declared dependencies independently.
+        const checkWorkspaces = includeWorkspaces && this.#omit.has('dev')
         // Skip the actual tree under the linked diff wrapper: its edge targets have root===actualTree, not the wrapper, which trips Diff.calculate's filterNode guard.
         // The ideal-side targets alone scope the diff.
         const trees = this.#linkedActualForDiff ? [this.idealTree] : [this.idealTree, this.actualTree]
         for (const tree of trees) {
-          for (const { type, to } of tree.edgesOut.values()) {
-            if (type !== 'workspace' && to) {
+          for (const { type, to, name } of tree.edgesOut.values()) {
+            if (to && (type !== 'workspace' || checkWorkspaces && hasNonDevDependency(tree, name, this.#omit))) {
               filterNodes.push(to)
             }
           }
