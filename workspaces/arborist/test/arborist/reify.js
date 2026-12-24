@@ -1693,6 +1693,109 @@ t.test('do not delete root-bundled deps in global update', async t => {
   t.matchSnapshot(fs.readFileSync(depPJ, 'utf8'), 'after second install')
 })
 
+t.test('preserve bundled version when an unbundled dep needs a different range', async t => {
+  const pacote = require('pacote')
+  const foo1 = { name: 'foo', version: '1.0.0', dependencies: { bar: '^1.0.0' } }
+  const foo2 = { name: 'foo', version: '2.0.0', dependencies: { bar: '^2.0.0' } }
+  const bar1 = { name: 'bar', version: '1.0.0' }
+  const bar2 = { name: 'bar', version: '2.0.0' }
+  const bundle = {
+    name: 'bundler',
+    version: '1.0.0',
+    dependencies: { foo: '^2.0.0', bar: '*' },
+    bundleDependencies: ['bar'],
+  }
+  const dir = t.testdir({
+    project: {
+      'package.json': JSON.stringify({
+        name: 'root',
+        dependencies: { foo: '^1.0.0', bundler: 'file:../bundler.tgz' },
+      }),
+    },
+    src: {
+      foo1: { 'package.json': JSON.stringify(foo1) },
+      foo2: { 'package.json': JSON.stringify(foo2) },
+      bar1: { 'package.json': JSON.stringify(bar1) },
+      bar2: { 'package.json': JSON.stringify(bar2) },
+      bundler: {
+        'package.json': JSON.stringify(bundle),
+        node_modules: { bar: { 'package.json': JSON.stringify(bar1) } },
+      },
+    },
+  })
+  const path = join(dir, 'project')
+  const tgz = await pacote.tarball(join(dir, 'src/bundler'), { Arborist })
+  fs.writeFileSync(join(dir, 'bundler.tgz'), tgz)
+  const registry = createRegistry(t, false)
+  await registry.package({
+    manifest: registry.manifest({ name: 'foo', packuments: [foo1, foo2] }),
+    times: 2,
+    tarballs: { '1.0.0': join(dir, 'src/foo1'), '2.0.0': join(dir, 'src/foo2') },
+  })
+  await registry.package({
+    manifest: registry.manifest({ name: 'bar', packuments: [bar1, bar2] }),
+    times: 2,
+    tarballs: { '1.0.0': join(dir, 'src/bar1'), '2.0.0': join(dir, 'src/bar2') },
+  })
+
+  const tree = await reify(path)
+  const bundler = tree.children.get('bundler')
+  const bundledBar = bundler.children.get('bar')
+  const unbundledBar = bundler.children.get('foo').edgesOut.get('bar')
+  t.equal(bundledBar.version, '1.0.0', 'original bundled version is preserved')
+  t.ok(bundledBar.inDepBundle, 'bundled dependency is still inside the bundle')
+  t.ok(unbundledBar.valid, 'unbundled dependency has a valid range')
+  t.equal(unbundledBar.to.version, '2.0.0')
+  t.not(unbundledBar.to, bundledBar, 'incompatible versions remain isolated')
+  const lock = JSON.parse(fs.readFileSync(join(path, 'package-lock.json'), 'utf8'))
+  t.equal(lock.packages[bundledBar.location].version, '1.0.0')
+  t.equal(lock.packages[unbundledBar.to.location].version, '2.0.0')
+  t.equal(JSON.parse(fs.readFileSync(join(unbundledBar.to.path, 'package.json'))).version, '2.0.0')
+})
+
+t.test('pure bundle prunes a shadowed metadep from an existing lockfile', async t => {
+  const pacote = require('pacote')
+  const root = { name: 'root', version: '1.0.0', dependencies: { bundler: 'file:../bundler.tgz' } }
+  const bundle = {
+    name: 'bundler',
+    version: '1.0.0',
+    dependencies: { foo: '1.0.0' },
+    bundleDependencies: ['foo'],
+  }
+  const foo = { name: 'foo', version: '1.0.0', dependencies: { bar: '1.0.0' } }
+  const bar = { name: 'bar', version: '1.0.0' }
+  const dir = t.testdir({
+    project: { 'package.json': JSON.stringify(root) },
+    src: {
+      'package.json': JSON.stringify(bundle),
+      node_modules: {
+        foo: { 'package.json': JSON.stringify(foo) },
+        bar: { 'package.json': JSON.stringify(bar) },
+      },
+    },
+  })
+  const tarball = await pacote.tarball(join(dir, 'src'), { Arborist })
+  fs.writeFileSync(join(dir, 'bundler.tgz'), tarball)
+  const path = join(dir, 'project')
+  fs.writeFileSync(join(path, 'package-lock.json'), JSON.stringify({
+    name: root.name,
+    version: root.version,
+    lockfileVersion: 3,
+    packages: {
+      '': root,
+      'node_modules/bundler': { ...bundle, resolved: 'file:../bundler.tgz' },
+      'node_modules/bundler/node_modules/foo': { ...foo, inBundle: true },
+      'node_modules/bar': { version: bar.version, resolved: 'https://registry.npmjs.org/bar/-/bar-1.0.0.tgz' },
+    },
+  }))
+  createRegistry(t, false)
+  const tree = await reify(path)
+  const bundler = tree.children.get('bundler')
+  t.equal(bundler.children.get('foo').edgesOut.get('bar').to, bundler.children.get('bar'))
+  t.notOk(tree.children.get('bar'), 'shadowed root copy is pruned')
+  t.notOk(fs.existsSync(join(path, 'node_modules/bar')), 'no unnecessary root installation')
+})
+
 t.test('do not excessively duplicate bundled metadeps', async t => {
   const path = fixture(t, 'bundle-metadep-duplication')
   createRegistry(t, true)
