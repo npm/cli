@@ -430,3 +430,89 @@ t.test('completion', async t => {
 
   t.end()
 })
+
+t.test('end-to-end scoped registry and validation', async t => {
+  const MockRegistry = require('@npmcli/mock-registry')
+  const scopedRegistry = 'https://scoped.registry.test'
+  const scopedConfig = {
+    '@scoped:registry': scopedRegistry,
+    '//scoped.registry.test/:_authToken': 'scoped-token',
+    '//registry.npmjs.org/:_authToken': 'default-token',
+  }
+  const reqheaders = {
+    authorization: 'Bearer scoped-token',
+    'npm-scope': 'scoped',
+  }
+
+  await t.test('create routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .put('/-/org/scoped/team', { name: 'devs' })
+      .reply(201, { name: 'devs' })
+
+    await npm.exec('team', ['create', '@scoped:devs'])
+    t.equal(joinedOutput(), '+@scoped:devs')
+  })
+
+  await t.test('add routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .put('/-/team/scoped/devs/user', { user: 'alice' })
+      .reply(201, {})
+
+    await npm.exec('team', ['add', '@scoped:devs', 'alice'])
+    t.equal(joinedOutput(), 'alice added to @scoped:devs')
+  })
+
+  await t.test('ls scope routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .get('/-/org/scoped/team?format=cli')
+      .reply(200, ['scoped:devs'])
+
+    await npm.exec('team', ['ls', '@scoped'])
+    t.equal(joinedOutput(), '@scoped has 1 team:\n@scoped:devs')
+  })
+
+  await t.test('ls scope:team routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .get('/-/team/scoped/devs/user?format=cli')
+      .reply(200, ['alice'])
+
+    await npm.exec('team', ['ls', '@scoped:devs'])
+    t.equal(joinedOutput(), '@scoped:devs has 1 user:\nalice')
+  })
+
+  await t.test('rm routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .delete('/-/team/scoped/devs/user', { user: 'alice' })
+      .reply(204)
+
+    await npm.exec('team', ['rm', '@scoped:devs', 'alice'])
+    t.equal(joinedOutput(), 'alice removed from @scoped:devs')
+  })
+
+  await t.test('destroy routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .delete('/-/team/scoped/devs')
+      .reply(204)
+
+    await npm.exec('team', ['destroy', '@scoped:devs'])
+    t.equal(joinedOutput(), '-@scoped:devs')
+  })
+
+  await t.test('rejects missing user and malformed entities without network calls', async t => {
+    const { npm } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, {}, { strict: true })
+
+    await t.rejects(npm.exec('team', ['create', '@scoped:']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('team', ['destroy', '@scoped:']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('team', ['add', '@scoped:devs']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('team', ['rm', '@scoped:devs']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('team', ['ls', '@scoped:']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('team', ['ls']), { code: 'EINVALIDTYPE' })
+  })
+})
