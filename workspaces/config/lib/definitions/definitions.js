@@ -437,7 +437,11 @@ const definitions = {
     `,
     type: path,
     description: `
-      The location of npm's cache directory.
+      The location of npm's cache directory. npm stores downloaded package
+      tarballs and metadata here so that subsequent installs of the same
+      package version do not require a network request. The cache is shared
+      across all projects on the machine. Run \`npm cache verify\` to check
+      its integrity, or \`npm cache clean --force\` to reclaim disk space.
     `,
     flatten (key, obj, flatOptions) {
       flatOptions.cache = join(obj.cache, '_cacache')
