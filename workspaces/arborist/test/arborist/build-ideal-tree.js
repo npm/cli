@@ -5769,3 +5769,54 @@ t.test('unresolvable optional dep drops its optional peer dependent instead of E
   t.ok(tree.children.get('react').inert, 'failed react is inert')
   t.ok(tree.children.get('react-dom').inert, 'react-dom is inert with its missing peer')
 })
+
+t.test('unresolvable dep that a replaced package also depended on', async t => {
+  // b@1.0.0 has an optional dep on a, b@2.0.0 does not.
+  // The failed dep is named a, so that it is placed before b is replaced.
+  // The lockfile has b@1.0.0 and a@1.0.0, and nothing satisfies the new range of a.
+  const setup = async (t, pkg) => {
+    const registry = createRegistry(t, false)
+    const bManifest = registry.manifest({
+      name: 'b',
+      packuments: [{ version: '1.0.0', optionalDependencies: { a: '^1.0.0' } }, { version: '2.0.0' }],
+    })
+    await registry.package({ manifest: bManifest })
+    const aManifest = registry.manifest({ name: 'a' })
+    await registry.package({ manifest: aManifest })
+
+    return t.testdir({
+      'package.json': JSON.stringify(pkg),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { dependencies: { b: '1.0.0', a: '^1.0.0' } },
+          'node_modules/b': {
+            version: '1.0.0',
+            resolved: 'https://registry.npmjs.org/b/-/b-1.0.0.tgz',
+            optionalDependencies: { a: '^1.0.0' },
+          },
+          'node_modules/a': {
+            version: '1.0.0',
+            resolved: 'https://registry.npmjs.org/a/-/a-1.0.0.tgz',
+          },
+        },
+      }),
+    })
+  }
+
+  t.test('required dep fails the install', async t => {
+    const path = await setup(t, { dependencies: { b: '2.0.0', a: '^99.0.0' } })
+    await t.rejects(buildIdeal(path), { code: 'ETARGET' })
+  })
+
+  t.test('optional dep stays in the tree as inert', async t => {
+    const path = await setup(t, {
+      dependencies: { b: '2.0.0' },
+      optionalDependencies: { a: '^99.0.0' },
+    })
+    const tree = await buildIdeal(path)
+    t.equal(tree.children.get('b').version, '2.0.0', 'b is replaced')
+    t.ok(tree.children.get('a')?.inert, 'failed a is inert')
+  })
+})
