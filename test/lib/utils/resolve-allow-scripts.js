@@ -361,3 +361,317 @@ t.test('skipProjectConfig: returns null when only package.json is set', async t 
   const result = await resolveAllowScripts(npm, { skipProjectConfig: true })
   t.strictSame(result, { policy: null, source: null })
 })
+
+t.test('rejects array allowScripts field in package.json and fails closed over .npmrc', async t => {
+  const mock = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'p',
+        allowScripts: ['canvas', 'sharp'],
+      }),
+      '.npmrc': 'allow-scripts = evil',
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(mock.npm)
+  t.strictSame(result, { policy: null, source: null })
+  const warnings = mock.logs.warn.byTitle('install-scripts')
+  t.ok(warnings.some(m => /invalid allowScripts field/.test(m)))
+  t.ok(warnings.some(m => /\.npmrc allow-scripts setting is being ignored because package\.json/.test(m)))
+})
+
+t.test('rejects null and primitive allowScripts fields in package.json and warns', async t => {
+  for (const invalid of [null, true, false, 'canvas', 123]) {
+    await t.test(`allowScripts = ${JSON.stringify(invalid)}`, async t => {
+      const mock = await mockNpm(t, {
+        prefixDir: {
+          'package.json': JSON.stringify({
+            name: 'p',
+            allowScripts: invalid,
+          }),
+          '.npmrc': 'allow-scripts = canvas',
+        },
+      })
+      const resolveAllowScripts = loadResolver(t)
+      const result = await resolveAllowScripts(mock.npm)
+      t.strictSame(result, { policy: null, source: null })
+      const warnings = mock.logs.warn.byTitle('install-scripts')
+      t.ok(warnings.some(m => /invalid allowScripts field/.test(m)))
+      t.ok(warnings.some(m => /\.npmrc allow-scripts setting is being ignored because package\.json/.test(m)))
+    })
+  }
+})
+
+t.test('drops package.json entries with non-boolean values and warns', async t => {
+  const mock = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'p',
+        allowScripts: {
+          canvas: 'true',
+          evil: 'false',
+          num: 1,
+          obj: {},
+          nil: null,
+          good: true,
+          blocked: false,
+        },
+      }),
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(mock.npm)
+  t.equal(result.source, 'package.json')
+  t.strictSame(result.policy, { good: true, blocked: false })
+  const warnings = mock.logs.warn.byTitle('install-scripts')
+  t.equal(warnings.filter(m => /value must be a boolean/.test(m)).length, 5)
+})
+
+t.test('drops alias specs across package.json, .npmrc, and CLI and warns', async t => {
+  await t.test('package.json', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'p',
+          allowScripts: {
+            'my-alias@npm:canvas@1.0.0': true,
+            good: true,
+          },
+        }),
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, 'package.json')
+    t.strictSame(result.policy, { good: true })
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /alias specs are not allowed/.test(m)))
+  })
+
+  await t.test('.npmrc', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({ name: 'p' }),
+        '.npmrc': 'allow-scripts = my-alias@npm:canvas@1.0.0, good',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, '.npmrc')
+    t.strictSame(result.policy, { good: true })
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /alias specs are not allowed/.test(m)))
+  })
+
+  await t.test('CLI', async t => {
+    const mock = await mockNpm(t, {
+      config: { global: true, 'allow-scripts': 'my-alias@npm:canvas@1.0.0, good' },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, 'cli')
+    t.strictSame(result.policy, { good: true })
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /alias specs are not allowed/.test(m)))
+  })
+})
+
+t.test('drops nameless registry specs and warns', async t => {
+  await t.test('package.json empty, disjunction, and version specs without name', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'p',
+          allowScripts: {
+            '': true,
+            '   ': true,
+            '1.0.0 || 2.0.0': true,
+            '=1.0.0': true,
+            '==1.0.0': false,
+            good: true,
+          },
+        }),
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, 'package.json')
+    t.strictSame(result.policy, { good: true })
+    const warnings = mock.logs.warn.byTitle('install-scripts')
+    t.equal(warnings.filter(m => /unparseable entry/.test(m)).length, 5)
+  })
+
+  await t.test('.npmrc nameless disjunction and version specs', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({ name: 'p' }),
+        '.npmrc': 'allow-scripts = =1.0.0, 1.0.0 || 2.0.0, good',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, '.npmrc')
+    t.strictSame(result.policy, { good: true })
+    const warnings = mock.logs.warn.byTitle('install-scripts')
+    t.equal(warnings.filter(m => /unparseable entry/.test(m)).length, 2)
+  })
+})
+
+t.test('handles __proto__ and Object.prototype keys safely without prototype mutation', async t => {
+  await t.test('package.json __proto__ object and constructor package name', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': '{"name":"p","allowScripts":{"__proto__":{"polluted":true},"constructor":true,"good":true}}',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, 'package.json')
+    t.equal(Object.getPrototypeOf(result.policy), Object.prototype)
+    t.equal(result.policy.polluted, undefined)
+    t.equal(Object.hasOwn(result.policy, 'constructor'), true)
+    t.equal(result.policy.constructor, true)
+    t.equal(result.policy.good, true)
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /"__proto__"/.test(m)))
+  })
+
+  await t.test('package.json __proto__ boolean entry emits unparseable entry warning', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': '{"name":"p","allowScripts":{"__proto__":true,"good":true}}',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, 'package.json')
+    t.strictSame(result.policy, { good: true })
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /unparseable entry "__proto__"/.test(m)))
+  })
+
+  await t.test('.npmrc __proto__ entry is preserved into validatePolicy and warned', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({ name: 'p' }),
+        '.npmrc': 'allow-scripts = __proto__, good',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.equal(result.source, '.npmrc')
+    t.strictSame(result.policy, { good: true })
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /unparseable entry "__proto__"/.test(m)))
+  })
+})
+
+t.test('fails closed over .npmrc when all package.json entries are dropped as invalid', async t => {
+  await t.test('forbidden range only', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'p',
+          allowScripts: { 'sharp@^0.33.0': true },
+        }),
+        '.npmrc': 'allow-scripts = canvas',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.strictSame(result, { policy: null, source: null })
+    const warnings = mock.logs.warn.byTitle('install-scripts')
+    t.ok(warnings.some(m => /semver ranges/.test(m)))
+    t.ok(warnings.some(m => /\.npmrc allow-scripts setting is being ignored because package\.json/.test(m)))
+  })
+
+  await t.test('mixed invalid entries', async t => {
+    const mock = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'p',
+          allowScripts: {
+            'sharp@^0.33.0': true,
+            evil: 'false',
+            'alias@npm:canvas@1.0.0': true,
+            '': true,
+          },
+        }),
+        '.npmrc': 'allow-scripts = canvas',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.strictSame(result, { policy: null, source: null })
+    const warnings = mock.logs.warn.byTitle('install-scripts')
+    t.ok(warnings.some(m => /semver ranges/.test(m)))
+    t.ok(warnings.some(m => /value must be a boolean/.test(m)))
+    t.ok(warnings.some(m => /alias specs/.test(m)))
+    t.ok(warnings.some(m => /unparseable entry ""/.test(m)))
+    t.ok(warnings.some(m => /\.npmrc allow-scripts setting is being ignored because package\.json/.test(m)))
+  })
+})
+
+t.test('fails closed over .npmrc when all CLI entries are dropped as invalid', async t => {
+  await t.test('with .npmrc present', async t => {
+    const mock = await mockNpm(t, {
+      config: { global: true, 'allow-scripts': 'sharp@^0.33.0' },
+      homeDir: { '.npmrc': 'allow-scripts = canvas' },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.strictSame(result, { policy: null, source: null })
+    const warnings = mock.logs.warn.byTitle('install-scripts')
+    t.ok(warnings.some(m => /semver ranges/.test(m)))
+    t.ok(warnings.some(m => /\.npmrc allow-scripts setting is being ignored because --allow-scripts/.test(m)))
+  })
+
+  await t.test('without .npmrc present', async t => {
+    const mock = await mockNpm(t, {
+      config: { global: true, 'allow-scripts': 'sharp@^0.33.0' },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    const result = await resolveAllowScripts(mock.npm)
+    t.strictSame(result, { policy: null, source: null })
+    t.ok(mock.logs.warn.byTitle('install-scripts').some(m => /semver ranges/.test(m)))
+  })
+})
+
+t.test('preserves valid non-registry and scoped allowScripts entries', async t => {
+  const mock = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'p',
+        allowScripts: {
+          '@scope/pkg': true,
+          '@scope/pinned@1.2.3': false,
+          'file:./local-pkg': true,
+          'https://example.com/pkg.tgz': false,
+          'github:npm/cli#abcdef1': true,
+        },
+      }),
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(mock.npm)
+  t.equal(result.source, 'package.json')
+  t.strictSame(result.policy, {
+    '@scope/pkg': true,
+    '@scope/pinned@1.2.3': false,
+    'file:./local-pkg': true,
+    'https://example.com/pkg.tgz': false,
+    'github:npm/cli#abcdef1': true,
+  })
+  t.strictSame(mock.logs.warn.byTitle('install-scripts'), [])
+})
+
+t.test('rejects invalid allowScripts field without spurious .npmrc warning when .npmrc is absent', async t => {
+  const mock = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({
+        name: 'p',
+        allowScripts: ['canvas'],
+      }),
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(mock.npm)
+  t.strictSame(result, { policy: null, source: null })
+  const warnings = mock.logs.warn.byTitle('install-scripts')
+  t.equal(warnings.length, 1)
+  t.match(warnings[0], /invalid allowScripts field/)
+})
