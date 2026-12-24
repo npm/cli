@@ -64,6 +64,7 @@ const _stcache = Symbol.for('statCache')
 
 // used by Reify mixin
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
+const _preloadMixedBundles = Symbol.for('preloadMixedBundles')
 
 // Push items in, pop them sorted by depth and then path
 // Sorts physically shallower deps up to the front of the queue, because
@@ -95,6 +96,7 @@ class DepsQueue {
 
 module.exports = cls => class IdealTreeBuilder extends cls {
   #complete
+  #preloadMixedBundles
   #currentDep = null
   #depsQueue = new DepsQueue()
   #depsSeen = new Set()
@@ -382,6 +384,7 @@ module.exports = cls => class IdealTreeBuilder extends cls {
     }
 
     this.#complete = !!options.complete
+    this.#preloadMixedBundles = !!options[_preloadMixedBundles]
     this.#preferDedupe = !!options.preferDedupe
 
     // validates list of update names, they must
@@ -1027,14 +1030,18 @@ This is a one-time fix-up, please be patient...
     this.#currentDep = node
     time.start(`idealTree:${node.location || '#root'}`)
 
-    // if we're loading a _complete_ ideal tree, for a --package-lock-only
-    // installation for example, we have to crack open the tarball and
-    // look inside if it has bundle deps.  note that this is
-    // not necessary during a reification, because we just update the
-    // ideal tree by reading bundles in place.
+    // A complete ideal tree must read bundled contents. During reification,
+    // mixed bundles also need to be read before placing unbundled deps: a
+    // transitive dependency can require a different version than the bundle
+    // contains. Other bundles can still be read in place during reification.
     // Don't bother if the node is from the actual tree and hasn't
     // been resolved, because we can't fetch it anyway, could be anything!
-    const crackOpen = this.#complete &&
+    // Only preload archives here; leave git and directory preparation to
+    // the normal reify path.
+    const hasUnbundledDep = this.#preloadMixedBundles && hasBundle &&
+      !node.isLink && node.resolved && ['file', 'remote'].includes(npa(node.resolved).type) &&
+      [...node.edgesOut.values()].some(edge => !edge.peer && !bd.includes(edge.name))
+    const crackOpen = (this.#complete || hasUnbundledDep) &&
       node !== this.idealTree &&
       node.resolved &&
       hasBundle &&
