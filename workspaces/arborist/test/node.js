@@ -360,6 +360,47 @@ t.test('testing with dep tree', async t => {
   t.end()
 })
 
+t.test('moving links does not move targets out of the project root', t => {
+  const root = new Node({
+    pkg: { name: 'root', dependencies: { a: '*', b: '*' } },
+    path: '/path/to/root',
+  })
+  const a = new Node({
+    pkg: { name: 'a', version: '1.2.3', dependencies: { b: '*' } },
+    parent: root,
+  })
+  const b = new Node({
+    pkg: { name: 'b', version: '1.2.3' },
+    parent: root,
+  })
+  const nested = new Node({
+    pkg: { name: 'nested', version: '1.2.3', dependencies: { b: '*' } },
+    parent: a,
+  })
+  const link = new Link({
+    parent: nested,
+    name: 'b',
+    target: b,
+  })
+
+  nested.parent = null
+
+  t.equal(link.target, null, 'link loses its target in the detached subtree')
+  t.equal(b.root, root, 'project dependency stays in the project root')
+  t.equal(root.inventory.get(b.location), b, 'project root keeps the dependency')
+  t.equal(a.edgesOut.get('b').to, b, 'project dependency edge remains valid')
+  t.equal(root.edgesOut.get('b').to, b, 'root dependency edge remains valid')
+  treeCheck(root)
+  treeCheck(nested)
+
+  nested.parent = a
+
+  t.equal(link.target, b, 'link resolves to the target when reattached')
+  t.equal(b.root, root, 'target still belongs to the project root')
+  treeCheck(root)
+  t.end()
+})
+
 t.test('adding two children that both have links into them', t => {
   const root = new Node({
     path: '/path/to/root',

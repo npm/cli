@@ -877,10 +877,10 @@ class Node {
       }
     }
 
-    // if we had a target, and didn't find one in the new root, then bring
-    // it over as well, but only if we're setting the link into a new root,
-    // as we don't want to lose the target any time we remove a link.
-    if (this.isLink && target && !this.target && root !== this) {
+    // If we're moving a link into a new root, bring its target along
+    // unless it is still installed under a parent in a different tree.
+    if (this.isLink && target && !this.target && root !== this &&
+        (!target.parent || target.parent.root === root)) {
       target.root = root
     }
 
