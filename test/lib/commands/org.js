@@ -566,3 +566,72 @@ t.test('npm org ls - silent output', async t => {
   )
   t.strictSame(outputs, [], 'printed no output')
 })
+
+t.test('end-to-end scoped registry and validation', async t => {
+  const MockRegistry = require('@npmcli/mock-registry')
+  const scopedRegistry = 'https://scoped.registry.test'
+  const scopedConfig = {
+    '@scoped:registry': scopedRegistry,
+    '//scoped.registry.test/:_authToken': 'scoped-token',
+    '//registry.npmjs.org/:_authToken': 'default-token',
+  }
+  const reqheaders = {
+    authorization: 'Bearer scoped-token',
+    'npm-scope': 'scoped',
+  }
+
+  await t.test('set routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .put('/-/org/scoped/user', { user: 'alice', role: 'admin' })
+      .reply(201, {
+        org: { name: 'scoped', size: 2 },
+        user: 'alice',
+        role: 'admin',
+      })
+
+    await npm.exec('org', ['set', '@scoped', 'alice', 'admin'])
+    t.equal(
+      joinedOutput(),
+      'Added alice as admin to scoped. You now have 2 members in this org.'
+    )
+  })
+
+  await t.test('rm routes both DELETE and roster GET to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .delete('/-/org/scoped/user', { user: 'alice' })
+      .reply(204)
+      .get('/-/org/scoped/user')
+      .reply(200, { bob: 'owner' })
+
+    await npm.exec('org', ['rm', '@scoped', 'alice'])
+    t.equal(
+      joinedOutput(),
+      'Successfully removed alice from scoped. You now have 1 member in this org.'
+    )
+  })
+
+  await t.test('ls routes to scoped registry', async t => {
+    const { npm, joinedOutput } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, { reqheaders }, { strict: true })
+      .get('/-/org/scoped/user')
+      .reply(200, { alice: 'admin', bob: 'owner' })
+
+    await npm.exec('org', ['ls', '@scoped'])
+    t.equal(joinedOutput(), 'alice - admin\nbob - owner')
+  })
+
+  await t.test('rejects malformed and dot-segment arguments without network calls', async t => {
+    const { npm } = await mockNpm(t, { config: scopedConfig })
+    MockRegistry.tnock(t, scopedRegistry, {}, { strict: true })
+
+    await t.rejects(npm.exec('org', ['set', '..', 'alice', 'admin']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('org', ['set', '@', 'alice', 'admin']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('org', ['set', '@scoped', '@', 'admin']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('org', ['rm', '..', 'alice']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('org', ['rm', '@scoped', '..']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('org', ['ls', '..']), { code: 'EINVALIDTYPE' })
+    await t.rejects(npm.exec('org', ['ls', '@scoped/pkg']), { code: 'EINVALIDTYPE' })
+  })
+})
