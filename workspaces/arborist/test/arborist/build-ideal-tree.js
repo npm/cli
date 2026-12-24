@@ -771,6 +771,72 @@ t.test('optional dependency failures', async t => {
   }
 })
 
+t.test('unresolvable optional dependency does not hide a different required range', async t => {
+  const registry = createRegistry(t, false)
+  const fooManifest = registry.manifest({
+    name: 'foo',
+    packuments: [{ version: '1.0.0', dependencies: { bar: '^1.0.0' } }],
+  })
+  await registry.package({ manifest: fooManifest })
+  const barManifest = registry.manifest({ name: 'bar', versions: ['1.0.0'] })
+  await registry.package({ manifest: barManifest, times: 2 })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      dependencies: { foo: '1.0.0' },
+      optionalDependencies: { bar: '^99.0.0' },
+    }),
+  })
+  const tree = await buildIdeal(path)
+  const optional = tree.edgesOut.get('bar').to
+  const required = tree.edgesOut.get('foo').to.edgesOut.get('bar')
+  t.equal(optional.inert, true, 'the missing optional range is ignored')
+  t.equal(required.valid, true, 'the independent required range is satisfied')
+  t.equal(required.to.version, '1.0.0')
+  t.not(required.to, optional)
+})
+
+t.test('an unresolvable optional range still fails if it is also required', async t => {
+  const registry = createRegistry(t, false)
+  const fooManifest = registry.manifest({
+    name: 'foo',
+    packuments: [{ version: '1.0.0', dependencies: { bar: '^99.0.0' } }],
+  })
+  await registry.package({ manifest: fooManifest })
+  const barManifest = registry.manifest({ name: 'bar', versions: ['1.0.0'] })
+  await registry.package({ manifest: barManifest })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      dependencies: { foo: '1.0.0' },
+      optionalDependencies: { bar: '^99.0.0' },
+    }),
+  })
+  await t.rejects(buildIdeal(path), { code: 'ETARGET', wanted: '^99.0.0' })
+})
+
+t.test('an unresolvable optional range does not suppress a different missing required range', async t => {
+  const registry = createRegistry(t, false)
+  const fooManifest = registry.manifest({
+    name: 'foo',
+    packuments: [{ version: '1.0.0', dependencies: { bar: '^98.0.0' } }],
+  })
+  await registry.package({ manifest: fooManifest })
+  const barManifest = registry.manifest({ name: 'bar', versions: ['1.0.0'] })
+  await registry.package({ manifest: barManifest, times: 3 })
+
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'root',
+      dependencies: { foo: '1.0.0' },
+      optionalDependencies: { bar: '^99.0.0' },
+    }),
+  })
+  await t.rejects(buildIdeal(path), { code: 'ETARGET', wanted: '^98.0.0' })
+})
+
 t.test('prod dependency failures', async t => {
   const cases = [
     'prod-dep-enotarget',
