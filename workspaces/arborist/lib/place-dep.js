@@ -416,8 +416,10 @@ class PlaceDep {
     // ignore dependency edges from the node being replaced, but
     // otherwise filter the set down to just the set with no
     // dependencies from outside the set, except the node in question.
+    // An edge to a node that failed to load is never valid, but it still counts here.
+    // If that node was pruned, its error would never be reported.
     const deps = gatherDepSet(invalidDeps, edge =>
-      edge.from !== node && edge.to !== node && edge.valid)
+      edge.from !== node && edge.to !== node && (edge.valid || edge.to.errors.length > 0))
 
     // now just delete whatever's left, because it's junk
     for (const dep of deps) {
