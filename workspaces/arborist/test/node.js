@@ -427,13 +427,15 @@ t.test('detaching a subtree with links to an ancestor and a sibling', t => {
   t.end()
 })
 
-t.test('moving a link to an unrelated tree brings its installed target', t => {
+t.test('moving a subtree to an unrelated tree brings its installed link target', t => {
   const oldRoot = new Node({ path: '/path/to/old' })
   const root = new Node({ path: '/path/to/new' })
   const target = new Node({ parent: oldRoot, pkg: { name: 'target' } })
-  const link = new Link({ name: 'link', parent: oldRoot, target })
+  const top = new Node({ parent: oldRoot, pkg: { name: 'top' } })
+  const link = new Link({ name: 'link', parent: top, target })
 
-  link.parent = root
+  top.parent = root
+  t.equal(link.root, root)
   t.equal(link.target, target)
   t.equal(target.root, root)
   t.end()
