@@ -1407,9 +1407,16 @@ This is a one-time fix-up, please be patient...
         continue
       }
 
-      // If it's already been logged as a load failure, skip it.
+      // A failed optional range must not stand in for an independently
+      // resolvable required range of the same package.
       if (edge.to && this.#loadFailures.has(edge.to)) {
-        continue
+        const failure = edge.to.errors[0]
+        const failedEdge = edge.to.parent?.edgesOut.get(edge.name)
+        if (failure.code !== 'ETARGET' || edge.type !== 'prod' ||
+            !failedEdge?.optional || failedEdge.spec !== failure.wanted ||
+            edge.spec === failure.wanted) {
+          continue
+        }
       }
 
       // If the edge has no destination, that's a problem, unless
