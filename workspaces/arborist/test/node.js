@@ -396,6 +396,64 @@ t.test('adding two children that both have links into them', t => {
   t.end()
 })
 
+t.test('detaching a subtree with links to an ancestor and a sibling', t => {
+  const root = new Node({ path: '/path/to/root', pkg: { dependencies: { y: '1' } } })
+  const y = new Node({ parent: root, pkg: { name: 'y', version: '1.0.0' } })
+  const sibling = new Node({ parent: y, pkg: { name: 'sibling' } })
+  const x = new Node({ parent: y, pkg: { name: 'x' } })
+  const link = new Link({ parent: x, name: 'y', target: y })
+  const z = new Node({ parent: x, pkg: { name: 'z' } })
+  const nested = new Link({ parent: z, name: 'y', target: y })
+  const other = new Link({ parent: z, name: 'sibling', target: sibling })
+  t.equal(y.linksIn.size, 2)
+
+  x.parent = null
+
+  t.equal(link.root, x)
+  t.notOk(link.target)
+  t.notOk(nested.target)
+  t.notOk(other.target)
+  t.equal(sibling.parent, y)
+  t.equal(y.linksIn.size, 0)
+  t.equal(y.parent, root)
+  t.equal(root.inventory.get('node_modules/y'), y)
+  t.equal(root.edgesOut.get('y').to, y)
+
+  x.parent = y
+  t.equal(link.target, y)
+  t.equal(nested.target, y)
+  t.equal(other.target, sibling)
+  t.equal(y.linksIn.size, 2)
+  t.end()
+})
+
+t.test('moving a link to an unrelated tree brings its installed target', t => {
+  const oldRoot = new Node({ path: '/path/to/old' })
+  const root = new Node({ path: '/path/to/new' })
+  const target = new Node({ parent: oldRoot, pkg: { name: 'target' } })
+  const link = new Link({ name: 'link', parent: oldRoot, target })
+
+  link.parent = root
+  t.equal(link.target, target)
+  t.equal(target.root, root)
+  t.end()
+})
+
+t.test('detaching through an external link keeps installed targets in place', t => {
+  const root = new Node({ path: '/path/to/root' })
+  const sibling = new Node({ parent: root, pkg: { name: 'sibling' } })
+  const x = new Node({ parent: root, pkg: { name: 'x' } })
+  const external = new Link({ parent: x, name: 'ext', realpath: '/path/to/ext' })
+  const link = new Link({ parent: external.target, name: 'sibling', target: sibling })
+
+  x.parent = null
+
+  t.equal(external.target.root, x)
+  t.equal(sibling.parent, root)
+  t.notOk(link.target)
+  t.end()
+})
+
 t.test('edge cases for branch coverage', t => {
   const noPkg = new Node({
     realpath: '/home/user/projects/root',
