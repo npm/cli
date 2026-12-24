@@ -1,5 +1,8 @@
+const { readFile } = require('node:fs/promises')
+const { join } = require('node:path')
 const { inspect } = require('node:util')
 const t = require('tap')
+const MockRegistry = require('@npmcli/mock-registry')
 const mockNpm = require('../../fixtures/mock-npm')
 const tmock = require('../../fixtures/tmock')
 
@@ -187,6 +190,29 @@ t.test('profile get <key>', async t => {
     await profile.exec(['get', 'name'])
 
     t.matchSnapshot(result(), 'should output parseable result value')
+  })
+
+  t.test('ignores Object.prototype properties', async t => {
+    const { profile, result } = await mockProfile(t, { npmProfile })
+
+    await profile.exec(['get', 'toString'])
+    t.equal(result(), '', 'should not leak Object.prototype.toString')
+  })
+
+  t.test('preserves own keys colliding with Object.prototype', async t => {
+    const { profile, result } = await mockProfile(t, {
+      npmProfile: {
+        async get () {
+          return {
+            ...userProfile,
+            constructor: 'custom-value',
+          }
+        },
+      },
+    })
+
+    await profile.exec(['get', 'constructor'])
+    t.equal(result(), 'custom-value', 'should preserve own keys matching Object.prototype')
   })
 })
 
@@ -946,6 +972,155 @@ t.test('enable-2fa', async t => {
       'Unknown error enabling two-factor authentication. Expected otpauth URL' +
         ', got: ' + inspect(null)
     ))
+  })
+
+  t.test('preserves colons in legacy _auth password when creating bearer token', async t => {
+    t.plan(2)
+
+    const npmProfile = {
+      async createToken (pass) {
+        t.equal(pass, 'bar:baz:qux', 'should preserve colons in legacy basic auth password')
+        return {}
+      },
+      async get () {
+        return {
+          ...userProfile,
+          tfa: null,
+        }
+      },
+    }
+
+    const { npm, profile } = await mockProfile(t, {
+      npmProfile,
+    })
+
+    npm.config.getCredentialsByURI = () => ({
+      auth: Buffer.from('foo:bar:baz:qux').toString('base64'),
+    })
+
+    await t.rejects(
+      profile.exec(['enable-2fa', 'auth-only']),
+      /Bearer tokens are required for two-factor authentication/
+    )
+  })
+
+  t.test('refreshes auth config after upgrading basic auth to bearer token', async t => {
+    const setOpts = []
+    const npmProfile = {
+      async get () {
+        return {
+          ...userProfile,
+          tfa: { pending: true },
+        }
+      },
+      async createToken (pass, readonly, cidrs, opts) {
+        t.equal(pass, 'bar', 'should pass basic auth password to createToken')
+        t.equal(opts['//registry.npmjs.org/:username'], 'foo', 'createToken uses existing basic auth')
+        t.equal(opts['//registry.npmjs.org/:_authToken'], undefined, 'no bearer token before upgrade')
+        return { token: 'upgraded-bearer-token' }
+      },
+      async set (newProfile, opts) {
+        setOpts.push({
+          token: opts['//registry.npmjs.org/:_authToken'],
+          username: opts['//registry.npmjs.org/:username'],
+          password: opts['//registry.npmjs.org/:_password'],
+        })
+        if (setOpts.length === 1) {
+          return { ...userProfile, tfa: null }
+        }
+        if (setOpts.length === 2) {
+          return { ...userProfile, tfa: 'otpauth://foo?secret=1234' }
+        }
+        return { ...userProfile, tfa: ['123456', '789101'] }
+      },
+    }
+
+    const readUserInfo = {
+      async password () {
+        return 'password1234'
+      },
+      async otp () {
+        return '123456'
+      },
+    }
+
+    const { profile, home } = await mockProfile(t, {
+      npmProfile,
+      readUserInfo,
+      homeDir: {
+        '.npmrc': [
+          '//registry.npmjs.org/:username=foo',
+          `//registry.npmjs.org/:_password=${Buffer.from('bar').toString('base64')}`,
+        ].join('\n'),
+      },
+    })
+
+    await profile.exec(['enable-2fa', 'auth-only'])
+
+    t.equal(setOpts.length, 3, 'should call set for reset, enable, and finalize')
+    for (const opts of setOpts) {
+      t.equal(opts.token, 'upgraded-bearer-token', 'subsequent set calls use upgraded bearer token')
+      t.equal(opts.username, undefined, 'stale basic username removed from set opts')
+      t.equal(opts.password, undefined, 'stale basic password removed from set opts')
+    }
+
+    const userRc = await readFile(join(home, '.npmrc'), 'utf8')
+    t.match(userRc, '//registry.npmjs.org/:_authToken=upgraded-bearer-token')
+  })
+
+  t.test('sends upgraded bearer token header over HTTP after basic auth upgrade', async t => {
+    const basicHeader = `Basic ${Buffer.from('foo:bar').toString('base64')}`
+    const server = MockRegistry.tnock(t, 'https://registry.npmjs.org')
+      .get('/-/npm/v1/user')
+      .matchHeader('authorization', basicHeader)
+      .reply(200, { ...userProfile, tfa: null })
+      .post('/-/npm/v1/tokens', {
+        password: 'bar',
+        readonly: false,
+        cidr_whitelist: [],
+      })
+      .matchHeader('authorization', basicHeader)
+      .reply(200, { token: 'npm_upgraded_token' })
+      .post('/-/npm/v1/user', {
+        tfa: { mode: 'auth-only', password: 'password1234' },
+      })
+      .matchHeader('authorization', 'Bearer npm_upgraded_token')
+      .reply(200, { ...userProfile, tfa: 'otpauth://foo?secret=1234' })
+      .post('/-/npm/v1/user', {
+        tfa: ['123456'],
+      })
+      .matchHeader('authorization', 'Bearer npm_upgraded_token')
+      .reply(200, { ...userProfile, tfa: ['123456', '789101'] })
+
+    const mockReadUserInfo = {
+      '{LIB}/utils/read-user-info.js': {
+        async password () {
+          return 'password1234'
+        },
+        async otp () {
+          return '123456'
+        },
+      },
+    }
+
+    const { profile } = await mockNpm(t, {
+      command: 'profile',
+      config: { color: false },
+      homeDir: {
+        '.npmrc': [
+          '//registry.npmjs.org/:username=foo',
+          `//registry.npmjs.org/:_password=${Buffer.from('bar').toString('base64')}`,
+        ].join('\n'),
+      },
+      mocks: {
+        'qrcode-terminal': { generate: (url, cb) => cb() },
+        ...mockReadUserInfo,
+        '{LIB}/utils/auth.js': tmock(t, '{LIB}/utils/auth.js', mockReadUserInfo),
+      },
+    })
+
+    await profile.exec(['enable-2fa', 'auth-only'])
+    t.ok(server.isDone(), 'all registry requests used expected Authorization headers')
   })
 })
 
