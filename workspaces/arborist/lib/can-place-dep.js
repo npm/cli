@@ -166,6 +166,10 @@ class CanPlaceDep {
   checkCanPlaceCurrent () {
     const { preferDedupe, explicitRequest, current, target, edge, dep } = this
 
+    if (current.inDepBundle) {
+      return current.satisfies(edge) ? KEEP : CONFLICT
+    }
+
     if (dep.matches(current)) {
       if (current.satisfies(edge) || this.edgeOverride) {
         return explicitRequest ? REPLACE : KEEP
