@@ -68,6 +68,7 @@ const _saveIdealTree = Symbol.for('saveIdealTree')
 
 // defined by build-ideal-tree mixin
 const _resolvedAdd = Symbol.for('resolvedAdd')
+const _preloadMixedBundles = Symbol.for('preloadMixedBundles')
 // used by build-ideal-tree mixin
 const _addNodeToTrashList = Symbol.for('addNodeToTrashList')
 
@@ -394,6 +395,7 @@ module.exports = cls => class Reifier extends cls {
     const bitOpt = {
       ...options,
       complete: this.options.packageLockOnly || this.options.dryRun,
+      [_preloadMixedBundles]: true,
     }
 
     // if we're only writing a package lock, then it doesn't matter what's here
