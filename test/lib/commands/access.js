@@ -104,6 +104,13 @@ t.test('revoke', t => {
     registry.removePermissions({ spec: '@npmcli/test-package', team: '@npm:test-team' })
     await npm.exec('access', ['revoke', '@npm:test-team', '@npmcli/test-package'])
   })
+  t.test('invalid team format', async t => {
+    const { npm } = await loadMockNpm(t)
+    await t.rejects(
+      npm.exec('access', ['revoke', 'npmcli', '@npmcli/test-package']),
+      /scope:team/
+    )
+  })
   t.end()
 })
 
@@ -191,6 +198,28 @@ t.test('list', t => {
       'npm: read-write',
     ])
   })
+
+  t.test('collaborators scoped registry', async t => {
+    const scopedRegistry = 'https://scoped.registry.test'
+    const scopedToken = 'scoped-auth-token'
+    const { npm, outputs } = await loadMockNpm(t, {
+      config: {
+        '@scoped:registry': scopedRegistry,
+        '//scoped.registry.test/:_authToken': scopedToken,
+      },
+    })
+    const registry = new MockRegistry({
+      tap: t,
+      registry: scopedRegistry,
+      authorization: scopedToken,
+    })
+    registry.getCollaborators({ spec: '@scoped/test-package', collaborators })
+    await npm.exec('access', ['list', 'collaborators', '@scoped/test-package'])
+    t.same(outputs, [
+      'github: read-only',
+      'npm: read-write',
+    ])
+  })
   t.end()
 })
 
@@ -250,6 +279,24 @@ t.test('get', t => {
     await npm.exec('access', ['get', 'status', '@npmcli/test-package'])
     t.same(JSON.parse(joinedOutput()), { '@npmcli/test-package': 'public' })
   })
+  t.test('status scoped registry', async t => {
+    const scopedRegistry = 'https://scoped.registry.test'
+    const scopedToken = 'scoped-auth-token'
+    const { npm, outputs } = await loadMockNpm(t, {
+      config: {
+        '@scoped:registry': scopedRegistry,
+        '//scoped.registry.test/:_authToken': scopedToken,
+      },
+    })
+    const registry = new MockRegistry({
+      tap: t,
+      registry: scopedRegistry,
+      authorization: scopedToken,
+    })
+    registry.getVisibility({ spec: '@scoped/test-package', visibility: { public: false } })
+    await npm.exec('access', ['get', 'status', '@scoped/test-package'])
+    t.same(outputs, ['@scoped/test-package: private'])
+  })
   t.end()
 })
 
@@ -275,6 +322,25 @@ t.test('set', t => {
     registry.getVisibility({ spec: '@npmcli/test-package', visibility: { public: false } })
     await npm.exec('access', ['set', 'status=private', '@npmcli/test-package'])
     t.same(outputs, ['@npmcli/test-package: private'])
+  })
+  t.test('status=private scoped registry', async t => {
+    const scopedRegistry = 'https://scoped.registry.test'
+    const scopedToken = 'scoped-auth-token'
+    const { npm, outputs } = await loadMockNpm(t, {
+      config: {
+        '@scoped:registry': scopedRegistry,
+        '//scoped.registry.test/:_authToken': scopedToken,
+      },
+    })
+    const registry = new MockRegistry({
+      tap: t,
+      registry: scopedRegistry,
+      authorization: scopedToken,
+    })
+    registry.setAccess({ spec: '@scoped/test-package', body: { access: 'restricted' } })
+    registry.getVisibility({ spec: '@scoped/test-package', visibility: { public: false } })
+    await npm.exec('access', ['set', 'status=private', '@scoped/test-package'])
+    t.same(outputs, ['@scoped/test-package: private'])
   })
   t.test('status=invalid', async t => {
     const { npm } = await loadMockNpm(t)

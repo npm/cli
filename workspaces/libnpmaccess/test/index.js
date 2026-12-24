@@ -35,6 +35,27 @@ t.test('getCollaborators', t => {
     )
   })
 
+  t.test('scoped registry', async t => {
+    const scopedRegistry = 'http://scoped.localhost:1338'
+    const scopedToken = 'scoped-auth-token'
+    const registry = new MockRegistry({
+      tap: t,
+      strict: true,
+      registry: scopedRegistry,
+      authorization: scopedToken,
+    })
+    const collaborators = {
+      'npm:myteam': 'write',
+    }
+    registry.getCollaborators({ spec: pkg, collaborators })
+    const res = await access.getCollaborators(pkg, {
+      ...opts,
+      '@npmcli:registry': scopedRegistry,
+      '//scoped.localhost:1338/:_authToken': scopedToken,
+    })
+    t.same(res, collaborators)
+  })
+
   t.test('non registry package', async t => {
     await t.rejects(access.getCollaborators('./local', opts), /package name only/)
   })
@@ -78,6 +99,24 @@ t.test('getVisibility', t => {
     registry.getVisibility({ spec: pkg, visibility })
     await t.resolves(access.getVisibility(pkg, opts), visibility)
   })
+  t.test('scoped registry', async t => {
+    const scopedRegistry = 'http://scoped.localhost:1338'
+    const scopedToken = 'scoped-auth-token'
+    const registry = new MockRegistry({
+      tap: t,
+      strict: true,
+      registry: scopedRegistry,
+      authorization: scopedToken,
+    })
+    const visibility = { public: false }
+    registry.getVisibility({ spec: pkg, visibility })
+    const res = await access.getVisibility(pkg, {
+      ...opts,
+      '@npmcli:registry': scopedRegistry,
+      '//scoped.localhost:1338/:_authToken': scopedToken,
+    })
+    t.same(res, visibility)
+  })
   t.test('non registry package', async t => {
     await t.rejects(access.getVisibility('./local', opts), /package name only/)
   })
@@ -89,6 +128,15 @@ t.test('removePermissions', t => {
     const registry = mockRegistry(t)
     registry.removePermissions({ spec: pkg, team })
     await t.resolves(access.removePermissions(team, pkg, opts))
+  })
+  t.test('scope only', async t => {
+    await t.rejects(access.removePermissions('npmcli', pkg, opts), /scope:team/)
+  })
+  t.test('no scope or team', async t => {
+    await t.rejects(access.removePermissions('@:myteam', pkg, opts), /scope:team/)
+  })
+  t.test('empty team', async t => {
+    await t.rejects(access.removePermissions('npmcli:', pkg, opts), /scope:team/)
   })
   t.test('non registry spec', async t => {
     await t.rejects(access.removePermissions(team, './local', opts), /package name only/)
