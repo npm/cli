@@ -1481,6 +1481,36 @@ t.test('basic placement check tests', t => {
   t.end()
 })
 
+t.test('placement never replaces a dependency shipped inside a bundle', t => {
+  for (const [range, expected] of [['*', KEEP], ['^2.0.0', CONFLICT]]) {
+    const tree = new Node({
+      path: '/some/path',
+      pkg: { name: 'root', version: '1.0.0', dependencies: { bundler: '*' } },
+      children: [{
+        pkg: {
+          name: 'bundler',
+          version: '1.0.0',
+          dependencies: { bar: '*', foo: '*' },
+          bundleDependencies: ['bar'],
+        },
+        children: [
+          { pkg: { name: 'bar', version: '1.0.0' } },
+          { pkg: { name: 'foo', version: '1.0.0', dependencies: { bar: range } } },
+        ],
+      }],
+    })
+    const target = tree.children.get('bundler')
+    const node = target.children.get('foo')
+    const edge = node.edgesOut.get('bar')
+    const parent = new Node({ path: node.path, sourceReference: node, pkg: node.package })
+    const dep = new Node({ pkg: { name: 'bar', version: '2.0.0' }, parent })
+    t.ok(target.children.get('bar').inDepBundle, 'test target is bundled')
+    const cpd = new CanPlaceDep({ target, edge, dep })
+    t.equal(cpd.canPlace, expected, `placement for ${range} preserves the bundle`)
+  }
+  t.end()
+})
+
 t.test('constructor debug throws', t => {
   t.throws(() => new CanPlaceDep({}), {
     message: 'no dep provided to CanPlaceDep',
