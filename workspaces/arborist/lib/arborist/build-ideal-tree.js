@@ -723,6 +723,13 @@ module.exports = cls => class IdealTreeBuilder extends cls {
           // TODO: create synthetic test case to simulate realpath failure
         }
       }
+      // Dev deps take precedence over optional deps. Resolve the requested
+      // version, but remember the dev range so reify can keep it if compatible.
+      if (saveType === 'optional' && spec.rawSpec !== '*' &&
+          addRmPkgDeps.hasSubKey(tree.package, 'devDependencies', name)) {
+        spec.devSpec = tree.package.devDependencies[name]
+        tree.package.devDependencies[name] = spec.rawSpec
+      }
       spec.tree = tree
       this[_resolvedAdd].push(spec)
     }))
