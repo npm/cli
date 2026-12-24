@@ -43,13 +43,19 @@ const getPackages = async (scopeTeam, opts) => {
 const getCollaborators = async (pkg, opts) => {
   const spec = npar(pkg)
   const uri = `/-/package/${spec.escapedName}/collaborators`
-  return npmFetch.json(uri, opts)
+  return npmFetch.json(uri, {
+    ...opts,
+    spec,
+  })
 }
 
 const getVisibility = async (pkg, opts) => {
   const spec = npar(pkg)
   const uri = `/-/package/${spec.escapedName}/visibility`
-  return npmFetch.json(uri, opts)
+  return npmFetch.json(uri, {
+    ...opts,
+    spec,
+  })
 }
 
 const setAccess = async (pkg, access, opts) => {
@@ -117,6 +123,9 @@ const setPermissions = async (scopeTeam, pkg, permissions, opts) => {
 const removePermissions = async (scopeTeam, pkg, opts) => {
   const spec = npar(pkg)
   const { scope, team } = parseTeam(scopeTeam)
+  if (!scope || !team) {
+    throw new Error('team must be in format `scope:team`')
+  }
   const uri = `/-/team/${scope}/${team}/package`
   await npmFetch(uri, {
     ...opts,
