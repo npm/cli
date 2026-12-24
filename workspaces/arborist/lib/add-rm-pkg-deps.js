@@ -15,10 +15,13 @@ const add = ({ pkg, add, saveBundle, saveType }) => {
     }
 
     if (addSaveType === 'prod') {
-      // a production dependency can only exist as production (rpj ensures it
-      // doesn't coexist w/ optional)
       deleteSubKey(pkg, 'devDependencies', name, 'dependencies')
       deleteSubKey(pkg, 'peerDependencies', name, 'dependencies')
+      // Optional deps take precedence over prod when building the tree.
+      // Keep the old spec for a bare name until reify moves it to prod.
+      if (rawSpec !== '*') {
+        deleteSubKey(pkg, 'optionalDependencies', name, 'dependencies')
+      }
     } else if (addSaveType === 'dev') {
       // a dev dependency may co-exist as peer, or optional, but not production
       deleteSubKey(pkg, 'dependencies', name, 'devDependencies')

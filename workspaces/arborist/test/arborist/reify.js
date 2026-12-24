@@ -2292,6 +2292,37 @@ t.test('save-prod, with optional', async t => {
   t.matchSnapshot(fs.readFileSync(path + '/package.json', 'utf8'))
 })
 
+for (const [saveType, request, from, range, expected] of [
+  ['prod', 'abbrev@1.0.4', 'optionalDependencies', '^1.0.0', { dependencies: { abbrev: '^1.0.4' } }],
+  ['prod', 'abbrev', 'optionalDependencies', '1.0.4', { dependencies: { abbrev: '^1.0.4' } }],
+  ['optional', 'abbrev@1.0.4', 'devDependencies', '^1.0.0', {
+    devDependencies: { abbrev: '^1.0.0' },
+    optionalDependencies: { abbrev: '^1.0.4' },
+  }],
+  ['optional', 'abbrev@1.0.4', 'devDependencies', '^1.1.0', {
+    devDependencies: { abbrev: '^1.0.4' },
+    optionalDependencies: { abbrev: '^1.0.4' },
+  }],
+  ['optional', 'abbrev', 'devDependencies', '1.0.4', {
+    devDependencies: { abbrev: '1.0.4' },
+    optionalDependencies: { abbrev: '^1.0.4' },
+  }],
+]) {
+  t.test(`save-${saveType} ${request} with ${from} ${range}`, async t => {
+    const path = t.testdir({
+      'package.json': JSON.stringify({ [from]: { abbrev: range } }),
+    })
+    createRegistry(t, true)
+    await reify(path)
+    const tree = await reify(path, { add: [request], saveType })
+    const pkg = JSON.parse(fs.readFileSync(resolve(path, 'package.json'), 'utf8'))
+    const lock = JSON.parse(fs.readFileSync(resolve(path, 'package-lock.json'), 'utf8'))
+    t.equal(tree.children.get('abbrev').version, '1.0.4')
+    t.same(pkg, expected)
+    t.equal(lock.packages['node_modules/abbrev'].version, '1.0.4')
+  })
+}
+
 t.test('saveBundle', async t => {
   const path = t.testdir({
     'package.json': JSON.stringify({

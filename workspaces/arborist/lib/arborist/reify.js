@@ -12,7 +12,7 @@ const { log, time } = require('proc-log')
 const { existsSync, realpathSync } = require('node:fs')
 const { lstat, mkdir, readdir, readlink, rm, symlink } = require('node:fs/promises')
 const { moveFile } = require('@npmcli/fs')
-const { subset, intersects } = require('semver')
+const { subset, intersects, satisfies } = require('semver')
 const { walkUp } = require('walk-up-path')
 
 const AuditReport = require('../audit-report.js')
@@ -1788,7 +1788,7 @@ module.exports = cls => class Reifier extends cls {
 
     const updatedTrees = new Set()
     const updateNodes = nodes => {
-      for (const { name, tree: addTree } of nodes) {
+      for (const { name, tree: addTree, devSpec } of nodes) {
         // addTree either the root, or a workspace
         const edge = addTree.edgesOut.get(name)
         const pkg = addTree.package
@@ -1867,6 +1867,10 @@ module.exports = cls => class Reifier extends cls {
         if (options.saveType) {
           const depType = saveTypeMap.get(options.saveType)
           pkg[depType][name] = newSpec
+          if (devSpec !== undefined) {
+            const keepDevRange = req.registry && !subSpec && satisfies(child.version, devSpec, { loose: true })
+            pkg.devDependencies[name] = keepDevRange ? devSpec : newSpec
+          }
           // PackageJson.normalize will have moved it here if it was in both, if it is empty it will be deleted later
           if (options.saveType === 'prod' && pkg.optionalDependencies) {
             delete pkg.optionalDependencies[name]
