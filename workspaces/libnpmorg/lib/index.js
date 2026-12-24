@@ -8,57 +8,100 @@ const validate = require('aproba')
 const cmd = module.exports
 
 class MembershipDetail {}
-cmd.set = (org, user, role, opts = {}) => {
-  if (
-    typeof role === 'object' &&
-    Object.keys(opts).length === 0
-  ) {
-    opts = role
-    role = undefined
+cmd.set = async (org, user, role, opts) => {
+  if (opts === undefined) {
+    if (isOptsObject(role)) {
+      opts = role
+      role = undefined
+    } else {
+      opts = {}
+    }
   }
-  validate('SSSO|SSZO', [org, user, role, opts])
-  user = user.replace(/^@?/, '')
-  org = org.replace(/^@?/, '')
-  return npmFetch.json(`/-/org/${eu(org)}/user`, {
-    ...opts,
+  const parsedOrg = parseOrg(org)
+  const parsedUser = parseUser(user)
+  const hasRole = role !== undefined && role !== null
+  validate(hasRole ? 'SSSO' : 'SSZO', [parsedOrg, parsedUser, parseRole(role), opts])
+  const ret = await npmFetch.json(`/-/org/${eu(parsedOrg)}/user`, {
+    ...getFetchOpts(parsedOrg, opts),
     method: 'PUT',
-    body: { user, role },
-  }).then(ret => Object.assign(new MembershipDetail(), ret))
+    body: { user: parsedUser, role: role ?? undefined },
+  })
+  return assignEntries(new MembershipDetail(), Object.entries(ret || {}))
 }
 
-cmd.rm = (org, user, opts = {}) => {
-  validate('SSO', [org, user, opts])
-  user = user.replace(/^@?/, '')
-  org = org.replace(/^@?/, '')
-  return npmFetch(`/-/org/${eu(org)}/user`, {
-    ...opts,
+cmd.rm = async (org, user, opts = {}) => {
+  const parsedOrg = parseOrg(org)
+  const parsedUser = parseUser(user)
+  validate('SSO', [parsedOrg, parsedUser, opts])
+  await npmFetch(`/-/org/${eu(parsedOrg)}/user`, {
+    ...getFetchOpts(parsedOrg, opts),
     method: 'DELETE',
-    body: { user },
+    body: { user: parsedUser },
     ignoreBody: true,
-  }).then(() => null)
+  })
+  return null
 }
 
 class Roster {}
-cmd.ls = (org, opts = {}) => {
-  return cmd.ls.stream(org, opts)
-    .collect()
-    .then(data => data.reduce((acc, [key, val]) => {
-      if (!acc) {
-        acc = {}
-      }
-      acc[key] = val
-      return acc
-    }, null))
-    .then(ret => Object.assign(new Roster(), ret))
+cmd.ls = async (org, opts = {}) => {
+  const data = await cmd.ls.stream(org, opts).collect()
+  return assignEntries(new Roster(), data)
 }
 
 cmd.ls.stream = (org, opts = {}) => {
-  validate('SO', [org, opts])
-  org = org.replace(/^@?/, '')
-  return npmFetch.json.stream(`/-/org/${eu(org)}/user`, '*', {
-    ...opts,
+  const parsedOrg = parseOrg(org)
+  validate('SO', [parsedOrg, opts])
+  return npmFetch.json.stream(`/-/org/${eu(parsedOrg)}/user`, '*', {
+    ...getFetchOpts(parsedOrg, opts),
     mapJSON: (value, [key]) => {
       return [key, value]
     },
   })
+}
+
+function getFetchOpts (scope, opts) {
+  const scopeKey = `@${scope}:registry`
+  const scopedRegistry = Object.hasOwn(opts, scopeKey) ? opts[scopeKey] : undefined
+  return {
+    ...opts,
+    scope,
+    spec: undefined,
+    ...(scopedRegistry && { registry: scopedRegistry }),
+  }
+}
+
+function isOptsObject (val) {
+  return val !== null && typeof val === 'object' && !Array.isArray(val) && !(val instanceof Error)
+}
+
+function isDotSegment (segment) {
+  return segment === '.' || segment === '..'
+}
+
+function parseOrg (org) {
+  const [, parsed] = (typeof org === 'string' && org.match(/^@?([^@:/\\\s]+)$/)) || []
+  return isDotSegment(parsed) ? undefined : parsed
+}
+
+function parseUser (user) {
+  const [, parsed] = (typeof user === 'string' && user.match(/^@?([^@\s]\S*)$/)) || []
+  return isDotSegment(parsed) ? undefined : parsed
+}
+
+function parseRole (role) {
+  return typeof role === 'string' && !/^\S+$/.test(role) ? undefined : role
+}
+
+function assignEntries (target, entries) {
+  for (const [key, value] of entries) {
+    if (key !== '__proto__') {
+      Object.defineProperty(target, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return target
 }
