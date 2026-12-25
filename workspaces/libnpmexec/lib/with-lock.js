@@ -1,5 +1,5 @@
 const fs = require('node:fs/promises')
-const { rmdirSync } = require('node:fs')
+const { mkdirSync, rmdirSync } = require('node:fs')
 const { promiseRetry } = require('@gar/promise-retry')
 const { onExit } = require('signal-exit')
 
@@ -69,7 +69,9 @@ async function withLock (lockPath, cb) {
 function acquireLock (lockPath) {
   return promiseRetry(async (retry) => {
     try {
-      await fs.mkdir(lockPath)
+      // Create the lock and register exit cleanup without yielding to the event loop.
+      mkdirSync(lockPath)
+      currentLocks.set(lockPath, () => deleteLock(lockPath))
     } catch (err) {
       if (err.code !== 'EEXIST' && err.code !== 'EBUSY' && err.code !== 'EPERM') {
         throw err

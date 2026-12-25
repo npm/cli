@@ -8,6 +8,7 @@ const getTempDir = () => fs.realpathSync(os.tmpdir())
 const t = require('tap')
 
 let mockMkdir
+let mockMkdirSync
 let mockStat
 let mockUtimes
 let mockRmdirSync
@@ -26,6 +27,7 @@ const withLock = t.mock('../lib/with-lock.js', {
     },
   },
   'node:fs': {
+    mkdirSync: (...args) => (mockMkdirSync ?? fs.mkdirSync)(...args),
     rmdirSync: (...args) => {
       return (mockRmdirSync?.(...args) ?? fs.rmdirSync(...args))
     },
@@ -39,6 +41,7 @@ const withLock = t.mock('../lib/with-lock.js', {
 
 t.beforeEach(() => {
   mockMkdir = undefined
+  mockMkdirSync = undefined
   mockStat = undefined
   mockUtimes = undefined
   mockRmdirSync = undefined
@@ -96,7 +99,7 @@ t.test('rejection', async (t) => {
 
 t.test('stale lock takeover', async (t) => {
   let mkdirCalls = 0
-  mockMkdir = async () => {
+  mockMkdirSync = () => {
     if (++mkdirCalls === 1) {
       throw Object.assign(new Error(), { code: 'EEXIST' })
     }
@@ -124,11 +127,11 @@ t.test('stale lock takeover', async (t) => {
 
 t.test('EBUSY during lock acquisition', async (t) => {
   let mkdirCalls = 0
-  mockMkdir = async (...args) => {
+  mockMkdirSync = (...args) => {
     if (++mkdirCalls === 1) {
       throw Object.assign(new Error(), { code: 'EBUSY' })
     }
-    return fs.promises.mkdir(...args)
+    return fs.mkdirSync(...args)
   }
   const lockPath = path.join(fs.mkdtempSync(path.join(getTempDir(), 'test-')), 'concurrency.lock')
   t.ok(await withLock(lockPath, async () => true))
@@ -137,7 +140,7 @@ t.test('EBUSY during lock acquisition', async (t) => {
 
 t.test('EBUSY during stale lock takeover', async (t) => {
   let mkdirCalls = 0
-  mockMkdir = async () => {
+  mockMkdirSync = () => {
     if (++mkdirCalls === 1) {
       throw Object.assign(new Error(), { code: 'EEXIST' })
     }
@@ -183,7 +186,7 @@ t.test('mkdir -> getLockStatus race', async (t) => {
   // validate that we can acquire a lock when mkdir fails (due to the lock existing)
   // but status indicates it's unlocked (i.e. lock was released after the mkdir call)
   let mkdirCalls = 0
-  mockMkdir = async () => {
+  mockMkdirSync = () => {
     if (++mkdirCalls === 1) {
       throw Object.assign(new Error(), { code: 'EEXIST' })
     }
@@ -261,7 +264,7 @@ t.test('unexpected errors', async (t) => {
 
   t.test('existing lock becomes unreadable right before we check its status', async (t) => {
     // someone else has the lock
-    mockMkdir = async () => {
+    mockMkdirSync = () => {
       throw Object.assign(new Error(), { code: 'EEXIST' })
     }
     // we can't stat the lock file
@@ -274,7 +277,7 @@ t.test('unexpected errors', async (t) => {
 
   t.test('can\'t take over stale lock', async (t) => {
     // someone else has the lock
-    mockMkdir = async () => {
+    mockMkdirSync = () => {
       throw Object.assign(new Error(), { code: 'EEXIST' })
     }
     // it's stale
@@ -338,6 +341,31 @@ t.test('lock released during maintenance', async (t) => {
   await setTimeout(2000)
   t.equal(await lockPromise, 'test value', 'should acquire the lock')
   t.equal(utimesCalls, 0, 'should never call utimes')
+})
+
+t.test('exit at the first yield after lock creation', async (t) => {
+  const lockPath = path.join(fs.mkdtempSync(path.join(getTempDir(), 'test-')), 'concurrency.lock')
+  // Model a directory that exists before the mkdir promise resumes its caller.
+  mockMkdirSync = (dir) => {
+    fs.mkdirSync(dir)
+    queueMicrotask(() => {
+      onExitHandler()
+      t.notOk(fs.existsSync(dir), 'exit handler removed the newly created lock')
+    })
+  }
+
+  // If lock creation reverts to async mkdir, queue exit before the caller resumes.
+  mockMkdir = async (...args) => mockMkdirSync(...args)
+
+  // Let the queued exit handler run before checking the directory.
+  mockStat = async (dir) => {
+    await Promise.resolve()
+    return fs.promises.stat(dir)
+  }
+
+  await t.rejects(withLock(lockPath, () => {
+    t.fail('callback should not have run after the lock was removed')
+  }), { code: 'ECOMPROMISED' })
 })
 
 t.test('onExit handler', async (t) => {
