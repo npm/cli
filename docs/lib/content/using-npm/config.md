@@ -1,4 +1,4 @@
----
+add owner Giorgi Meskhidze 
 title: Config
 section: 7
 description: About npm configuration
