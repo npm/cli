@@ -108,6 +108,28 @@ t.test('npm.load', async t => {
     ])
   })
 
+  for (const argv of [
+    ['ls', '-w'],
+    ['ls', '-w', 'one', '--workspace'],
+    ['run', 'test', '-w', '--', 'arg'],
+    ['ls', '--workspace='],
+  ]) {
+    await t.test(`missing workspace argument: ${argv.join(' ')}`, async t => {
+      const { npm } = await loadMockNpm(t, { npm: { argv }, load: false })
+      await t.rejects(npm.load(), {
+        code: 'EUSAGE',
+        message: /--workspace requires a workspace name or path/,
+      })
+    })
+  }
+
+  await t.test('preserve a workspace named true and forwarded flags', async t => {
+    const argv = ['run', 'test', '--workspace=true', '--', '--workspace']
+    const { npm } = await loadMockNpm(t, { npm: { argv } })
+    t.same(npm.config.get('workspace'), ['true'])
+    t.same(npm.argv, ['test', '--workspace'])
+  })
+
   await t.test('--no-workspaces with --workspace', async t => {
     const { npm } = await loadMockNpm(t, {
       prefixDir: {
