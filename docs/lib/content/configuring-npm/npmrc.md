@@ -107,7 +107,9 @@ If it must be scoped to a specific path on the host that path may also be provid
 
 ### Unsupported Custom Configuration Keys
 
-Starting in npm v11.2.0, npm warns when unknown configuration keys are defined in `.npmrc`. In a future major version of npm, these unknown keys may no longer be accepted.
+Starting in npm v11.2.0, npm warns when it encounters a key in `.npmrc` that it does not recognize.
+If you share an `.npmrc` across npm versions, run `npm help 7 config` on the newer version to see when npm added the option.
+For example, npm v11.16.0 warns about `min-release-age-exclude` because npm added it in v11.17.0.
 
 Only configuration keys that npm officially supports are recognized. Custom keys intended for third-party tools (for example, `electron-builder`) should not be placed in `.npmrc`.
 
@@ -165,8 +167,7 @@ If your `.npmrc` contains keys that are not part of npm's config definitions
 warning:
 
 ```
-warn Unknown user config "electron_mirror".
-This will stop working in the next major version of npm.
+warn Unknown user config "electron_mirror" in this version of npm. See `npm help 7 config` for supported options.
 ```
 
 These keys were historically tolerated but are not officially supported.

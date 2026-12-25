@@ -18,6 +18,7 @@ const allowed = [
   'hint',
   'key',
   'short',
+  'since',
   'type',
   'typeDescription',
   'usage',
@@ -83,6 +84,7 @@ class Definition {
       : `
 This value is not exported to the environment for child processes.
 `
+    const since = this.since ? `* Added in npm v${this.since}\n` : ''
     const deprecated = !this.deprecated ? '' : `* DEPRECATED: ${unindent(this.deprecated)}\n`
     /* eslint-disable-next-line max-len */
     const exclusive = !this.exclusive ? '' : `\nThis config cannot be used with: \`${this.exclusive.join('`, `')}\``
@@ -90,7 +92,7 @@ This value is not exported to the environment for child processes.
 
 * Default: ${unindent(this.defaultDescription)}
 * Type: ${unindent(this.typeDescription)}
-${deprecated}
+${since}${deprecated}
 ${description}
 ${exclusive}
 ${noEnvExport}`)

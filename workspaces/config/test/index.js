@@ -188,6 +188,7 @@ globalconfig = ${path}/global/etc/npmrc
       '.npmrc': `
 project-config = true
 foo = from-project-config
+@scope:future-option = true
 loglevel = yolo
 `,
     },
@@ -422,8 +423,8 @@ loglevel = yolo
     // warn logs are emitted as a side effect of validate
     config.validate()
     t.strictSame(logs.filter(l => l[0] === 'warn'), [
-      ['warn', 'Unknown builtin config "builtin-config". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown builtin config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
+      ['warn', 'Unknown builtin config "builtin-config" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown builtin config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
       ['warn', 'invalid config', 'registry="hello"', 'set in command line options'],
       ['warn', 'invalid config', 'Must be', 'full url with "http://"'],
       ['warn', 'invalid config', 'proxy="hello"', 'set in command line options'],
@@ -440,13 +441,14 @@ loglevel = yolo
       ['warn', 'invalid config', 'prefix=true', 'set in command line options'],
       ['warn', 'invalid config', 'Must be', 'valid filesystem path'],
       ['warn', 'config', 'also', 'Please use --include=dev instead.'],
-      ['warn', 'Unknown env config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown project config "project-config". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown project config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown user config "user-config-from-builtin". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown user config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown global config "global-config". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown global config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
+      ['warn', 'Unknown env config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown project config "project-config" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown project config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown project config "future-option" (@scope:future-option) in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown user config "user-config-from-builtin" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown user config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown global config "global-config" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown global config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
       ['warn', 'invalid config', 'loglevel="yolo"', `set in ${resolve(path, 'project/.npmrc')}`],
       ['warn', 'invalid config', 'Must be one of:',
         ['silent', 'error', 'warn', 'notice', 'http', 'info', 'verbose', 'silly'].join(', '),
@@ -641,12 +643,12 @@ loglevel = yolo
       ['warn', 'invalid config', 'prefix=true', 'set in command line options'],
       ['warn', 'invalid config', 'Must be', 'valid filesystem path'],
       ['warn', 'config', 'also', 'Please use --include=dev instead.'],
-      ['warn', 'Unknown env config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown user config "default-user-config-in-home". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown user config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown global config "global-config". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown global config "foo". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
-      ['warn', 'Unknown global config "asdf". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.'],
+      ['warn', 'Unknown env config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown user config "default-user-config-in-home" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown user config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown global config "global-config" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown global config "foo" in this version of npm. See `npm help 7 config` for supported options.'],
+      ['warn', 'Unknown global config "asdf" in this version of npm. See `npm help 7 config` for supported options.'],
     ])
     logs.length = 0
   })
@@ -1679,7 +1681,7 @@ t.test('positional arg warnings', async t => {
   const filtered = logs.filter(l => l[0] === 'warn')
   t.match(filtered, [
     ['warn', '"extra" is being parsed as a normal command line argument.'],
-    ['warn', 'Unknown cli config "--something". This will stop working in the next major version of npm.'],
+    ['warn', 'Unknown cli config "--something" in this version of npm.'],
   ], 'Warns about positional cli arg')
 })
 
