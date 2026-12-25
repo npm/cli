@@ -754,6 +754,36 @@ t.test('ls', async t => {
     t.matchSnapshot(cleanCwd(result()), 'should output tree containing linked deps')
   })
 
+  t.test('--omit=dev excludes dev dependencies of linked packages', async t => {
+    const { result, ls } = await mockLs(t, {
+      config: { omit: ['dev'] },
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'test-npm-ls',
+          dependencies: { linked: 'file:./linked' },
+        }),
+        node_modules: { linked: t.fixture('symlink', '../linked') },
+        linked: {
+          'package.json': JSON.stringify({
+            name: 'linked',
+            version: '1.0.0',
+            dependencies: { dog: '^1.0.0' },
+            devDependencies: { chai: '^1.0.0' },
+          }),
+          node_modules: {
+            dog: simpleNmFixture.node_modules.dog,
+            chai: simpleNmFixture.node_modules.chai,
+          },
+        },
+      },
+    })
+    await ls.exec([])
+    const output = cleanCwd(result())
+    t.match(output, /linked@1.0.0/)
+    t.match(output, /dog@1.0.0/)
+    t.notMatch(output, /chai/)
+  })
+
   t.test('print deduped symlinks', async t => {
     const { result, ls } = await mockLs(t, {
       config: {},
