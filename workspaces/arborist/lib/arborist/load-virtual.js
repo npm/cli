@@ -235,6 +235,21 @@ To fix:
       sw.name = nameFromFolder(path)
     }
 
+    // Lockfile entries never legitimately contain `scripts`: npm only
+    // records the `hasInstallScript` flag, and the script bodies are read
+    // back from the installed package.json when rebuilding.  Ignore any
+    // `scripts` found in a dependency entry so that a hand-edited
+    // lockfile cannot substitute install commands for the ones in the
+    // package that was actually approved and integrity-checked.  The
+    // root entry (location '') is the project's own package.json, whose
+    // scripts are legitimate, so it is left alone.  Copy before deleting
+    // so the shrinkwrap metadata object is not mutated.
+    let pkg = sw
+    if (location && sw.scripts) {
+      pkg = { ...sw }
+      delete pkg.scripts
+    }
+
     const node = new Node({
       installLinks: this.installLinks,
       legacyPeerDeps: this.legacyPeerDeps,
@@ -246,7 +261,7 @@ To fix:
       packageExtensionsApplied: sw.packageExtensionsApplied,
       npmExtensionApplied: sw.npmExtensionApplied,
       resolved: consistentResolve(sw.resolved, this.path, path),
-      pkg: sw,
+      pkg,
       loadOverrides,
       // cast to boolean because they're undefined in the lock file when false
       extraneous: !!sw.extraneous,

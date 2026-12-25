@@ -2167,3 +2167,80 @@ t.test('do not run lifecycle scripts of linked deps twice', async t => {
   const arb = new Arborist({ path, ignoreScripts: true })
   await arb.rebuild()
 })
+
+t.test('rebuild ignores scripts injected into lockfile entries', async t => {
+  const cases = [
+    {
+      name: 'package with a real postinstall runs the published script',
+      realScripts: { postinstall: 'published' },
+      hasInstallScript: true,
+      expected: ['postinstall:published'],
+    },
+    {
+      name: 'package without install scripts runs nothing',
+      realScripts: undefined,
+      hasInstallScript: undefined,
+      expected: [],
+    },
+  ]
+
+  for (const { name, realScripts, hasInstallScript, expected } of cases) {
+    await t.test(name, async t => {
+      const runs = []
+      const Arborist = t.mock('../../lib/arborist/index.js', {
+        '@npmcli/run-script': async opts => {
+          runs.push(`${opts.event}:${opts.pkg.scripts[opts.event]}`)
+          return { code: 0, signal: null }
+        },
+      })
+      const entry = {
+        version: '1.0.0',
+        resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+        scripts: { postinstall: 'from the lockfile' },
+      }
+      if (hasInstallScript) {
+        entry.hasInstallScript = true
+      }
+      const path = t.testdir({
+        'package.json': JSON.stringify({
+          name: 'project',
+          version: '1.0.0',
+          dependencies: { dep: '1.0.0' },
+        }),
+        'package-lock.json': JSON.stringify({
+          name: 'project',
+          version: '1.0.0',
+          lockfileVersion: 3,
+          packages: {
+            '': {
+              name: 'project',
+              version: '1.0.0',
+              dependencies: { dep: '1.0.0' },
+            },
+            'node_modules/dep': entry,
+          },
+        }),
+        node_modules: {
+          dep: {
+            'package.json': JSON.stringify({
+              name: 'dep',
+              version: '1.0.0',
+              scripts: realScripts,
+            }),
+          },
+        },
+      })
+
+      // The package is approved, so approval alone must not let the
+      // lockfile-substituted command run, even in strict mode.
+      const arb = new Arborist({
+        path,
+        strictAllowScripts: true,
+        allowScripts: { dep: true },
+      })
+      const tree = await arb.loadVirtual()
+      await arb.rebuild({ nodes: [tree.children.get('dep')] })
+      t.strictSame(runs, expected)
+    })
+  }
+})
