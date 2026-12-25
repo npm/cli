@@ -4,6 +4,9 @@ const { resolve } = require('node:path')
 const PackageJson = require('@npmcli/package-json')
 const realRunScript = require('@npmcli/run-script')
 
+// Ignore the lifecycle event from running the test suite with npm.
+delete process.env.npm_lifecycle_event
+
 const mockRunScript = async (t, mocks, { level = 0 } = {}) => {
   const mockedRunScript = t.mock('../lib/run-script.js', mocks)
   const { Chalk } = await import('chalk')
@@ -55,6 +58,27 @@ t.test('no package.json', async t => {
   })
 
   await runScript({ path })
+})
+
+t.test('preserves the parent lifecycle event and defaults to npx', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      scripts: { build: 'echo wrong-script' },
+    }),
+    'event.js': 'console.log(process.env.npm_lifecycle_event)',
+  })
+  const { runScript } = await mockRunScript(t, {
+    '@npmcli/run-script': opts => realRunScript({ ...opts, stdio: 'pipe' }),
+  })
+  const opts = { path, runPath: path, call: 'node event.js' }
+
+  t.equal((await runScript(opts)).stdout, 'npx')
+
+  process.env.npm_lifecycle_event = 'build'
+  t.teardown(() => {
+    delete process.env.npm_lifecycle_event
+  })
+  t.equal((await runScript(opts)).stdout, 'build')
 })
 
 t.test('colorized interactive mode msg', async t => {
