@@ -51,11 +51,12 @@ const run = async ({
     'binDir',
     ...pkgJson.normalizeSteps,
   ] }).catch(() => ({ content: {} }))
+  const event = process.env.npm_lifecycle_event || 'npx'
   const pkg = {
     ...realPkg,
     scripts: {
       ...(realPkg.scripts || {}),
-      npx: script,
+      [event]: script,
     },
   }
 
@@ -82,7 +83,7 @@ const run = async ({
     // we always run in cwd, not --prefix
     path: runPath,
     binPaths,
-    event: 'npx',
+    event,
     args,
     stdio: 'inherit',
     scriptShell,
