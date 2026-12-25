@@ -195,6 +195,7 @@ const definitions = {
     flatten,
   }),
   'allow-directory': new Definition('allow-directory', {
+    since: '11.14.0',
     default: 'all',
     type: ['all', 'none', 'root'],
     description: `
@@ -210,6 +211,7 @@ const definitions = {
     flatten,
   }),
   'allow-file': new Definition('allow-file', {
+    since: '11.14.0',
     default: 'all',
     type: ['all', 'none', 'root'],
     description: `
@@ -225,6 +227,7 @@ const definitions = {
     flatten,
   }),
   'allow-git': new Definition('allow-git', {
+    since: '11.9.0',
     default: 'all',
     type: ['all', 'none', 'root'],
     description: `
@@ -240,6 +243,7 @@ const definitions = {
     flatten,
   }),
   'allow-remote': new Definition('allow-remote', {
+    since: '11.14.0',
     default: 'all',
     type: ['all', 'none', 'root'],
     description: `
@@ -255,6 +259,7 @@ const definitions = {
     flatten,
   }),
   'allow-scripts': new Definition('allow-scripts', {
+    since: '11.16.0',
     default: '',
     type: [String, Array],
     hint: '<package-list>',
@@ -381,6 +386,7 @@ const definitions = {
     flatten,
   }),
   'bypass-2fa': new Definition('bypass-2fa', {
+    since: '11.6.3',
     default: false,
     type: Boolean,
     description: `
@@ -576,6 +582,7 @@ const definitions = {
     flatten,
   }),
   'dangerously-allow-all-scripts': new Definition('dangerously-allow-all-scripts', {
+    since: '11.16.0',
     default: false,
     type: Boolean,
     description: `
@@ -753,6 +760,7 @@ const definitions = {
     `,
   }),
   expires: new Definition('expires', {
+    since: '11.6.3',
     default: null,
     type: [null, Number],
     description: `
@@ -1050,6 +1058,7 @@ const definitions = {
     flatten,
   }),
   'include-attestations': new Definition('include-attestations', {
+    since: '11.12.0',
     default: false,
     type: Boolean,
     description: `
@@ -1105,6 +1114,7 @@ const definitions = {
     `,
   }),
   'init-type': new Definition('init-type', {
+    since: '11.2.0',
     default: 'commonjs',
     type: String,
     hint: '<type>',
@@ -1122,6 +1132,7 @@ const definitions = {
     `,
   }),
   'init-private': new Definition('init-private', {
+    since: '11.4.0',
     default: false,
     type: Boolean,
     description: `
@@ -1438,6 +1449,7 @@ const definitions = {
     `,
   }),
   name: new Definition('name', {
+    since: '11.6.3',
     default: null,
     type: [null, String],
     hint: '<name>',
@@ -1470,6 +1482,7 @@ const definitions = {
     flatten,
   }),
   'min-release-age': new Definition('min-release-age', {
+    since: '11.10.0',
     default: null,
     hint: '<days>',
     type: [null, Number],
@@ -1506,6 +1519,7 @@ const definitions = {
     },
   }),
   'min-release-age-exclude': new Definition('min-release-age-exclude', {
+    since: '11.17.0',
     default: [],
     hint: '<pkg|glob>',
     type: [Array, String],
@@ -1545,6 +1559,7 @@ const definitions = {
     },
   }),
   'node-gyp': new Definition('node-gyp', {
+    since: '11.3.0',
     default: (() => {
       try {
         return require.resolve('node-gyp/bin/node-gyp.js')
@@ -1651,6 +1666,7 @@ const definitions = {
     },
   }),
   orgs: new Definition('orgs', {
+    since: '11.6.3',
     default: null,
     type: [null, String, Array],
     description: `
@@ -1756,6 +1772,7 @@ const definitions = {
     flatten,
   }),
   packages: new Definition('packages', {
+    since: '11.6.3',
     default: [],
     type: [null, String, Array],
     description: `
@@ -1775,6 +1792,7 @@ const definitions = {
     flatten,
   }),
   'allow-scripts-pending': new Definition('allow-scripts-pending', {
+    since: '11.16.0',
     default: false,
     type: Boolean,
     description: `
@@ -1785,6 +1803,7 @@ const definitions = {
     flatten,
   }),
   'allow-scripts-pin': new Definition('allow-scripts-pin', {
+    since: '11.16.0',
     default: true,
     type: Boolean,
     description: `
@@ -2195,6 +2214,7 @@ const definitions = {
     },
   }),
   scopes: new Definition('scopes', {
+    since: '11.6.3',
     default: null,
     type: [null, String, Array],
     description: `
@@ -2205,6 +2225,7 @@ const definitions = {
     flatten,
   }),
   'packages-all': new Definition('packages-all', {
+    since: '11.6.3',
     default: false,
     type: Boolean,
     description: `
@@ -2215,6 +2236,7 @@ const definitions = {
     flatten,
   }),
   'packages-and-scopes-permission': new Definition('packages-and-scopes-permission', {
+    since: '11.6.3',
     default: null,
     type: [null, 'read-only', 'read-write', 'read-write-stage-only', 'no-access'],
     description: `
@@ -2227,6 +2249,7 @@ const definitions = {
     flatten,
   }),
   'orgs-permission': new Definition('orgs-permission', {
+    since: '11.6.3',
     default: null,
     type: [null, 'read-only', 'read-write', 'no-access'],
     description: `
@@ -2237,6 +2260,7 @@ const definitions = {
     flatten,
   }),
   password: new Definition('password', {
+    since: '11.6.3',
     default: null,
     type: [null, String],
     description: `
@@ -2246,6 +2270,7 @@ const definitions = {
     flatten,
   }),
   'token-description': new Definition('token-description', {
+    since: '11.6.3',
     default: null,
     type: [null, String],
     description: `
@@ -2383,6 +2408,7 @@ const definitions = {
     flatten,
   }),
   'strict-allow-scripts': new Definition('strict-allow-scripts', {
+    since: '11.16.0',
     default: false,
     type: Boolean,
     description: `

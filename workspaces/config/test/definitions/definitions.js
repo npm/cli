@@ -24,6 +24,13 @@ t.test('all exported definitions seem like definitions and are sorted', t => {
   t.end()
 })
 
+t.test('config descriptions show when npm added an option', t => {
+  const definitions = mockDefs()
+  t.match(definitions['min-release-age'].describe(), '* Added in npm v11.10.0')
+  t.match(definitions['min-release-age-exclude'].describe(), '* Added in npm v11.17.0')
+  t.end()
+})
+
 t.test('basic flattening function camelCases from css-case', t => {
   const flat = {}
   const obj = { 'prefer-online': true }

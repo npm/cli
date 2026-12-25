@@ -623,15 +623,15 @@ class Config {
         return
       }
       const hint = where !== 'cli'
-        ? ' See `npm help npmrc` for supported config options.'
+        ? ' See `npm help 7 config` for supported options.'
         : ''
       if (!key.includes(':')) {
-        this.queueWarning(key, `Unknown ${where} config "${where === 'cli' ? '--' : ''}${key}". This will stop working in the next major version of npm.${hint}`)
+        this.queueWarning(key, `Unknown ${where} config "${where === 'cli' ? '--' : ''}${key}" in this version of npm.${hint}`)
         return
       }
       const baseKey = key.split(':').pop()
       if (!this.definitions[baseKey] && !this.nerfDarts.includes(baseKey)) {
-        this.queueWarning(baseKey, `Unknown ${where} config "${baseKey}" (${key}). This will stop working in the next major version of npm.${hint}`)
+        this.queueWarning(baseKey, `Unknown ${where} config "${baseKey}" (${key}) in this version of npm.${hint}`)
       }
     }
   }

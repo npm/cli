@@ -228,6 +228,7 @@ package with pending install scripts.
 
 * Default: "all"
 * Type: "all", "none", or "root"
+* Added in npm v11.14.0
 
 Limits the ability for npm to install dependencies from directories. That
 is, dependencies that point to a directory instead of a version or semver
@@ -246,6 +247,7 @@ dependencies to be used for other commands like \`npm view\`
 
 * Default: "all"
 * Type: "all", "none", or "root"
+* Added in npm v11.14.0
 
 Limits the ability for npm to install dependencies from tarball files. That
 is, dependencies that point to a local tarball file instead of a version or
@@ -264,6 +266,7 @@ dependencies to be used for other commands like \`npm view\`
 
 * Default: "all"
 * Type: "all", "none", or "root"
+* Added in npm v11.9.0
 
 Limits the ability for npm to fetch dependencies from git references. That
 is, dependencies that point to a git repo instead of a version or semver
@@ -283,6 +286,7 @@ like \`npm view\`
 
 * Default: "all"
 * Type: "all", "none", or "root"
+* Added in npm v11.14.0
 
 Limits the ability for npm to fetch dependencies from urls. That is,
 dependencies that point to a tarball url instead of a version or semver
@@ -311,6 +315,7 @@ to the same value as the current version.
 
 * Default: ""
 * Type: String (can be set multiple times)
+* Added in npm v11.16.0
 
 Comma-separated list of packages whose install-time lifecycle scripts
 (\`preinstall\`, \`install\`, \`postinstall\`, and \`prepare\` for non-registry
@@ -333,6 +338,7 @@ This value is not exported to the environment for child processes.
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.16.0
 
 List packages with install scripts that are not yet covered by the
 \`allowScripts\` policy, without modifying \`package.json\`. Only meaningful for
@@ -344,6 +350,7 @@ List packages with install scripts that are not yet covered by the
 
 * Default: true
 * Type: Boolean
+* Added in npm v11.16.0
 
 Write pinned (\`pkg@version\`) entries when approving install scripts. Set to
 \`false\` to write name-only entries that allow any version. Has no effect on
@@ -446,6 +453,7 @@ Set to \`true\` to use default system URL opener.
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, setting this
 to true will allow the token to bypass two-factor authentication. This is
@@ -558,6 +566,7 @@ are same as \`cpu\` field of package.json, which comes from \`process.arch\`.
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.16.0
 
 If \`true\`, bypass the \`allowScripts\` policy entirely and run every
 dependency install script regardless of whether it was approved or denied.
@@ -723,6 +732,7 @@ This config cannot be used with: \`expect-result-count\`
 
 * Default: null
 * Type: null or Number
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, this sets the
 expiration in days. If not specified, the server will determine the default
@@ -958,6 +968,7 @@ the order in which omit/include are specified on the command-line.
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.12.0
 
 When used with \`npm audit signatures --json\`, includes the full sigstore
 attestation bundles in the JSON output for each verified package. The
@@ -1044,6 +1055,7 @@ more information, or [npm init](/commands/npm-init).
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.4.0
 
 The value \`npm init\` should use by default for the package's private flag.
 
@@ -1053,6 +1065,7 @@ The value \`npm init\` should use by default for the package's private flag.
 
 * Default: "commonjs"
 * Type: String
+* Added in npm v11.2.0
 
 The value that \`npm init\` should use by default for the package.json type
 field.
@@ -1279,6 +1292,7 @@ Any "%s" in the message will be replaced with the version number.
 
 * Default: null
 * Type: null or Number
+* Added in npm v11.10.0
 
 If set, npm will build the npm tree such that only versions that were
 available more than the given number of days ago will be installed. If there
@@ -1307,6 +1321,7 @@ This value is not exported to the environment for child processes.
 
 * Default:
 * Type: String (can be set multiple times)
+* Added in npm v11.17.0
 
 A list of package names or \`minimatch\` glob patterns that are exempt from
 the \`min-release-age\` (and \`before\`) filter. A matching package can always
@@ -1335,6 +1350,7 @@ This value is not exported to the environment for child processes.
 
 * Default: null
 * Type: null or String
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, this sets the
 name/description for the token.
@@ -1345,6 +1361,7 @@ name/description for the token.
 
 * Default: The path to the node-gyp bin that ships with npm
 * Type: Path
+* Added in npm v11.3.0
 
 This is the location of the "node-gyp" bin. By default it uses one that
 ships with npm itself.
@@ -1422,6 +1439,7 @@ time.
 
 * Default: null
 * Type: null or String (can be set multiple times)
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, this limits
 the token access to specific organizations.
@@ -1432,6 +1450,7 @@ the token access to specific organizations.
 
 * Default: null
 * Type: null, "read-only", "read-write", or "no-access"
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, sets the
 permission level for organizations. Options are "read-only", "read-write",
@@ -1510,6 +1529,7 @@ For \`list\` this means the output will be based on the tree described by the
 
 * Default:
 * Type: null or String (can be set multiple times)
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, this limits
 the token access to specific packages.
@@ -1520,6 +1540,7 @@ the token access to specific packages.
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, grants the
 token access to all packages instead of limiting to specific packages.
@@ -1531,6 +1552,7 @@ token access to all packages instead of limiting to specific packages.
 * Default: null
 * Type: null, "read-only", "read-write", "read-write-stage-only", or
   "no-access"
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, sets the
 permission level for packages and scopes. Options are "read-only",
@@ -1554,6 +1576,7 @@ Output parseable results from commands that write to standard output. For
 
 * Default: null
 * Type: null or String
+* Added in npm v11.6.3
 
 Password for authentication. Can be provided via command line when creating
 tokens, though it's generally safer to be prompted for it.
@@ -1862,6 +1885,7 @@ npm init --scope=@foo --yes
 
 * Default: null
 * Type: null or String (can be set multiple times)
+* Added in npm v11.6.3
 
 When creating a Granular Access Token with \`npm token create\`, this limits
 the token access to specific scopes. Provide a scope name (with or without @
@@ -1957,6 +1981,7 @@ this to work properly.
 
 * Default: false
 * Type: Boolean
+* Added in npm v11.16.0
 
 If \`true\`, turn the install-script policy from a warning into a hard error:
 any dependency with install scripts not covered by \`allowScripts\` will fail
@@ -2065,6 +2090,7 @@ while still writing the timing file, use \`--silent\`.
 
 * Default: null
 * Type: null or String
+* Added in npm v11.6.3
 
 Description text for the token when using \`npm token create\`.
 
