@@ -199,10 +199,36 @@ t.test('no filter set', async t => {
   )
 })
 
+t.test('warn only for unmatched workspace filters', async t => {
+  const warnings = []
+  const onLog = (level, ...args) => {
+    if (level === 'warn') {
+      warnings.push(args)
+    }
+  }
+  process.on('log', onLog)
+  t.teardown(() => process.off('log', onLog))
+
+  const result = await getWorkspaces(['a', 'missing', 'a', './packages/a', 'missing'], {
+    path,
+    relativeFrom: path,
+  })
+  t.same([...result.keys()], ['a'])
+  await getWorkspaces(['x', '.', 'packages'], {
+    path,
+    relativeFrom: path,
+    includeWorkspaceRoot: true,
+  })
+  t.same(warnings, [
+    ['workspaces', 'No workspaces found for --workspace=missing. ' +
+      'Use a workspace name or path. Run `npm pkg get name --workspaces` to list workspaces.'],
+  ])
+})
+
 t.test('missing workspace', async t => {
   await t.rejects(
     getWorkspaces(['missing'], { path, relativeFrom: path }),
-    /No workspaces found/,
+    /No workspaces found:.*--workspace=missing.*npm pkg get name --workspaces/s,
     'should throw no workspaces found error'
   )
 })
