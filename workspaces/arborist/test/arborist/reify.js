@@ -1991,6 +1991,41 @@ t.test('saving should not replace file: dep with version', async t => {
     'still a file: spec after a bare name install')
 })
 
+t.test('workspaces inside of the folder of another workspace', async t => {
+  const pkg = (name, version) => JSON.stringify({
+    name,
+    version: '1.0.0',
+    dependencies: { yallist: version },
+  })
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      workspaces: ['a', 'a/b', 'a/b/packages/c'],
+      dependencies: { yallist: '4.0.0' },
+    }),
+    a: {
+      'package.json': pkg('a', '3.1.1'),
+      b: {
+        'package.json': pkg('b', '2.1.2'),
+        packages: {
+          c: { 'package.json': pkg('c', '2.0.0') },
+        },
+      },
+    },
+  })
+  createRegistry(t, true)
+
+  const installed = () => ['.', 'a', 'a/b', 'a/b/packages/c'].map(dir => {
+    const file = resolve(path, dir, 'node_modules/yallist/package.json')
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).version : null
+  })
+
+  await reify(path)
+  t.strictSame(installed(), ['4.0.0', '3.1.1', '2.1.2', '2.0.0'], 'installs every version')
+
+  await reify(path, { rm: ['yallist'], workspaces: ['c'] })
+  t.strictSame(installed(), ['4.0.0', '3.1.1', '2.1.2', null], 'removes from nested workspace')
+})
+
 t.test('filtered reification in workspaces', async t => {
   const path = t.testdir({
     'package.json': JSON.stringify({

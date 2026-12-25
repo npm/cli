@@ -181,9 +181,14 @@ const allChildren = node => {
   }
 
   const kids = new Map()
-  for (const n of [node, ...node.fsChildren]) {
+  // fsChildren can have their own fsChildren, for example when a workspace is inside the folder of another workspace.
+  const nodes = new Set([node])
+  for (const n of nodes) {
     for (const kid of n.children.values()) {
       kids.set(kid.path, kid)
+    }
+    for (const fsChild of n.fsChildren) {
+      nodes.add(fsChild)
     }
   }
   return kids
