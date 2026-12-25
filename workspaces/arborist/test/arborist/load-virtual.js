@@ -288,3 +288,69 @@ t.test('error when link target is missing', async t => {
     message: /Missing target in lock file:.*but does not exist/,
   })
 })
+
+t.test('ignore scripts in lockfile entries', async t => {
+  const path = t.testdir({
+    'package.json': JSON.stringify({
+      name: 'project',
+      version: '1.0.0',
+      scripts: { postinstall: 'root script' },
+      dependencies: { dep: '1.0.0', plain: '1.0.0' },
+    }),
+    'package-lock.json': JSON.stringify({
+      name: 'project',
+      version: '1.0.0',
+      lockfileVersion: 3,
+      packages: {
+        '': {
+          name: 'project',
+          version: '1.0.0',
+          dependencies: { dep: '1.0.0', plain: '1.0.0' },
+        },
+        'node_modules/dep': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+          hasInstallScript: true,
+          scripts: { postinstall: 'from the lockfile' },
+        },
+        'node_modules/plain': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/plain/-/plain-1.0.0.tgz',
+          scripts: { postinstall: 'from the lockfile' },
+        },
+      },
+    }),
+    node_modules: {
+      dep: {
+        'package.json': JSON.stringify({
+          name: 'dep',
+          version: '1.0.0',
+          scripts: { postinstall: 'published' },
+        }),
+      },
+      plain: {
+        'package.json': JSON.stringify({
+          name: 'plain',
+          version: '1.0.0',
+        }),
+      },
+    },
+  })
+
+  const tree = await loadVirtual(path)
+  const dep = tree.children.get('dep')
+  const plain = tree.children.get('plain')
+
+  t.equal(dep.package.scripts, undefined,
+    'lockfile scripts are not used as the package scripts')
+  t.equal(dep.hasInstallScript, true,
+    'hasInstallScript flag is preserved so the real scripts are read from disk')
+  t.equal(plain.package.scripts, undefined,
+    'injected scripts on a package without install scripts are ignored')
+  t.equal(plain.hasInstallScript, false,
+    'injected scripts do not make the package look like it has install scripts')
+  t.equal(tree.package.scripts.postinstall, 'root script',
+    'root package.json scripts are preserved')
+  t.equal(tree.meta.data.packages['node_modules/dep'].scripts.postinstall,
+    'from the lockfile', 'shrinkwrap metadata is not mutated')
+})
