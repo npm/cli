@@ -4,12 +4,13 @@ const requireInject = require('require-inject')
 const actionLog = []
 
 const gitMock = {
-  is: async opts => !/\bnot-git$/.test(opts.path),
+  find: async opts => /\bnot-git$/.test(opts.path) ? null : opts.path,
   spawn: async (args, opts) => actionLog.push(['spawn', args, opts]),
 }
 
 const version = requireInject('../lib/version.js', {
   '../lib/enforce-clean.js': async () => true,
+  '../lib/is-ignored.js': async () => false,
   '../lib/write-json.js': async (file, data) => actionLog.push(['write-json', file, data]),
   '../lib/commit.js': async (v, opts) => actionLog.push(['commit', v, opts]),
   '../lib/tag.js': async (v, opts) => actionLog.push(['tag', v, opts]),
@@ -368,12 +369,13 @@ t.test('covers lockfile with packages[""] and git dir missing a lockfile', async
 
   const versionWithFailingLockAdd = requireInject('../lib/version.js', {
     '../lib/enforce-clean.js': async () => true,
+    '../lib/is-ignored.js': async () => false,
     '../lib/write-json.js': async () => {},
     '../lib/commit.js': async () => {},
     '../lib/tag.js': async () => {},
     '../lib/retrieve-tag.js': async () => '1.2.3',
     '@npmcli/git': {
-      is: async () => true,
+      find: async () => dir,
       spawn: async args => {
         if (args[0] === 'add' && /package-lock\.json$/.test(args[1])) {
           throw new Error('gitignored lockfile')
@@ -386,4 +388,25 @@ t.test('covers lockfile with packages[""] and git dir missing a lockfile', async
 
   await versionWithFailingLockAdd('patch', { path: `${dir}/git-with-packages-lock`, pkg: { ...pkg }, gitTagVersion: true })
   await version('patch', { path: `${dir}/git-without-lock`, pkg: { ...pkg }, gitTagVersion: true })
+})
+
+t.test('package in a subdirectory of a real git repo', async t => {
+  const { spawn } = require('@npmcli/git')
+  const libnpmversion = require('../lib/index.js')
+
+  const pkg = { 'package.json': JSON.stringify({ name: 'foo', version: '1.0.0' }) }
+  const dir = t.testdir({ '.gitignore': 'dist', dist: pkg, sub: pkg })
+  const git = async (...args) => (await spawn(args, { cwd: dir })).stdout.trim()
+  await git('init')
+  await git('config', 'user.name', 'npm')
+  await git('config', 'user.email', 'npm@example.com')
+  await git('add', '.')
+  await git('commit', '-m', 'initial')
+
+  t.equal(await libnpmversion('patch', { path: `${dir}/sub` }), '1.0.1')
+  t.equal(await git('log', '-1', '--format=%s', '--name-only'), 'v1.0.1\n\nsub/package.json')
+  t.equal(await git('tag', '--points-at', 'HEAD'), 'v1.0.1')
+
+  t.equal(await libnpmversion('minor', { path: `${dir}/dist` }), '1.1.0', 'ignored package')
+  t.equal(await git('tag'), 'v1.0.1', 'is not committed or tagged')
 })

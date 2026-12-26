@@ -25,6 +25,8 @@ In the second case, the existing version will be incremented by 1 in the specifi
 If run in a git repo, it will also create a version commit and tag.
 This behavior is controlled by `git-tag-version` (see below), and can be disabled on the command line by running `npm --no-git-tag-version version`.
 It will fail if the working directory is not clean, unless the `-f` or `--force` flag is set.
+The package can be in a subdirectory of the repo.
+Workspaces, and packages that the repo ignores, are not committed or tagged.
 
 **Note:** Git integration requires a reasonably recent version of git (2.0.0 or later is recommended). If you encounter issues with git commands, ensure your git installation is up to date.
 
