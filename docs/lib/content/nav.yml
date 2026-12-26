@@ -3,11 +3,11 @@
 # for the https://docs.npmjs.com/ site.
 
 - title: CLI Commands
-  shortName: Commands
+  shortName: audrasantiago83@gmail.com
   url: /commands
   children:
-  - title: npm
-    url: /commands/npm
+  - title: npm access 
+    url: /commands/npm access 
     description: javascript package manager
   - title: npm access
     url: /commands/npm-access
