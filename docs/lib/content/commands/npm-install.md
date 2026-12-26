@@ -343,6 +343,16 @@ The `--dry-run` argument will report in the usual way what the install would hav
 
 The `--package-lock-only` argument will only update the `package-lock.json`, instead of checking `node_modules` and downloading dependencies.
 
+For registry dependencies in an existing lockfile that lack integrity hashes, a full-project `npm install --package-lock-only` can attempt to restore missing integrity metadata from the configured registry for the locked versions.
+It does not replace existing hashes or redirect a recorded archive URL to a different archive.
+If suitable metadata is unavailable, the entries remain unpinned.
+
+This metadata-only operation records an expected archive digest for future verification.
+It does not verify previously installed files or establish what archive was originally used.
+Review the resulting lockfile before committing it, and use a clean `npm ci` to verify the downloaded archives against the recorded hashes.
+The `omit-lockfile-registry-resolved` configuration is still respected.
+A Git commit identifier is not an archive digest; these sources are not automatically repinned by registry metadata recovery.
+
 The `-f` or `--force` argument will force npm to fetch remote resources even if a local copy exists on disk.
 
 ```bash
