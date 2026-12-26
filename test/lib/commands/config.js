@@ -617,6 +617,26 @@ t.test('config edit - editor exits non-0', async t => {
   )
 })
 
+t.test('config edit - editor fails to spawn', async t => {
+  const EDITOR = 'vim'
+  const err = Object.assign(new Error('spawn vim ENOENT'), { code: 'ENOENT' })
+  const editor = spawk.spawn(EDITOR).spawnError(err)
+
+  const { npm } = await loadMockNpm(t, {
+    config: {
+      editor: EDITOR,
+    },
+  })
+
+  await t.rejects(
+    npm.exec('config', ['edit']),
+    { code: 'ENOENT', message: 'spawn vim ENOENT' },
+    'rejects with the spawn error'
+  )
+
+  t.ok(editor.called, 'editor was spawned')
+})
+
 t.test('config fix', (t) => {
   t.test('no problems', async (t) => {
     const { npm, joinedOutput } = await loadMockNpm(t, {
