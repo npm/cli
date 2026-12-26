@@ -1696,6 +1696,61 @@ t.test('workspaces', async (t) => {
   })
 })
 
+t.test('nested workspaces', async t => {
+  const root = t.testdir({
+    'package.json': JSON.stringify({ workspaces: ['project', 'empty'] }),
+    project: {
+      'package.json': JSON.stringify({ name: 'project', workspaces: ['packages/*'] }),
+      '.npmrc': 'package-lock=false',
+      packages: {
+        child: { 'package.json': JSON.stringify({ name: 'child' }) },
+      },
+    },
+    empty: {
+      'package.json': JSON.stringify({ name: 'empty', workspaces: ['packages/*'] }),
+    },
+  })
+  const load = async (cwd, ...args) => {
+    const config = new Config({
+      npmPath: process.cwd(),
+      env: {},
+      argv: [process.execPath, __filename, ...args],
+      cwd,
+      shorthands,
+      definitions,
+      nerfDarts,
+    })
+    await config.load()
+    return config
+  }
+
+  const project = join(root, 'project')
+  const nested = await load(project)
+  t.equal(nested.localPrefix, project, 'keeps the nested workspace root')
+  t.same(nested.get('workspace'), [], 'does not implicitly filter to the outer workspace')
+  t.equal(nested.get('package-lock'), false, 'reads the nested project config')
+
+  const explicit = await load(project, '--workspace', 'child')
+  t.equal(explicit.localPrefix, project, 'resolves explicit workspaces in the nested project')
+  t.same(explicit.get('workspace'), ['child'], 'keeps the requested workspace')
+
+  const child = join(project, 'packages', 'child')
+  const member = await load(child)
+  t.equal(member.localPrefix, project, 'uses the nearest parent for a child')
+  t.same(member.get('workspace'), [child], 'selects the child')
+
+  const empty = join(root, 'empty')
+  const unmatched = await load(empty)
+  t.equal(unmatched.localPrefix, root, 'unmatched globs do not create a nested root')
+  t.same(unmatched.get('workspace'), [empty], 'selects the outer workspace')
+
+  for (const filter of ['empty', '../empty', '..']) {
+    const sibling = await load(project, '--workspace', filter)
+    t.equal(sibling.localPrefix, root, 'an explicit outer workspace still selects its parent')
+    t.same(sibling.get('workspace'), [filter], 'keeps the outer selector')
+  }
+})
+
 t.test('exclusive options conflict', async t => {
   const path = t.testdir()
   const config = new Config({

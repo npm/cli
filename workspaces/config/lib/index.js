@@ -839,6 +839,21 @@ class Config {
         const workspaces = await mapWorkspaces({ cwd: p, pkg })
         for (const w of workspaces.values()) {
           if (w === this.localPrefix) {
+            // A workspace can itself be a workspace root. Prefer it when it
+            // has members, unless a filter explicitly selects an outer workspace.
+            const { content: localPkg } = await pkgJson.load(w)
+            if (localPkg.workspaces) {
+              const selectsOuter = this.#get('workspace').some(filter => {
+                const path = resolve(this.cwd, filter)
+                return workspaces.has(filter) || [...workspaces.values()].some(
+                  ws => ws === path || dirname(ws) === path
+                )
+              })
+              if (!selectsOuter && (await mapWorkspaces({ cwd: w, pkg: localPkg })).size) {
+                return
+              }
+            }
+
             // see if there's a .npmrc file in the workspace, if so log a warning
             if (await fileExists(this.localPrefix, '.npmrc')) {
               log.warn('config', `ignoring workspace config at ${this.localPrefix}/.npmrc`)
