@@ -60,6 +60,21 @@ t.test('rebuild bin links only for specified node', async t => {
   t.throws(() => fs.statSync(mkdirp), 'mkdirp bin not linked')
 })
 
+t.test('rebuild skips links that have lost their target', async t => {
+  const path = fixture(t, 'dep-installed-without-bin-link')
+  const arb = newArb({ path })
+  const tree = await arb.loadActual()
+  const link = new Arborist.Link({
+    path: resolve(path, 'node_modules/detached'),
+    realpath: resolve(path, 'detached'),
+  })
+  const nodes = [link, tree.children.get('semver')]
+  link.target = null
+
+  await arb.rebuild({ nodes })
+  t.ok(fs.existsSync(resolve(path, 'node_modules/.bin/semver')), 'semver bin linked')
+})
+
 t.test('rebuild no matching nodes', async t => {
   const path = fixture(t, 'dep-installed-without-bin-link')
   const semver = resolve(path, 'node_modules/.bin/semver')
