@@ -29,6 +29,8 @@ const relpath = require('../relpath.js')
 const { applyPatchToDir, patchIntegrity } = require('../patch.js')
 const { readFile } = require('node:fs/promises')
 const retirePath = require('../retire-path.js')
+const restoreRegistryIntegrity = require('../restore-registry-integrity.js')
+const ssri = require('ssri')
 const treeCheck = require('../tree-check.js')
 const Shrinkwrap = require('../shrinkwrap.js')
 const { defaultLockfileVersion } = Shrinkwrap
@@ -128,6 +130,10 @@ module.exports = cls => class Reifier extends cls {
       await this.#validateNodeModules(resolve(this.path, 'node_modules'))
     }
     await this[_loadTrees](options)
+
+    // Explicit metadata-only repair must not manufacture integrity metadata
+    // for the existing node_modules tree. Preserve its hidden lockfile.
+    await this.#restoreLockfileOnly(options)
 
     const oldTree = this.idealTree
     // Kept to serialize the hidden lockfile from the on-disk .store/symlink layout.
@@ -278,7 +284,8 @@ module.exports = cls => class Reifier extends cls {
     this.actualTree = this.idealTree
     this.idealTree = null
 
-    if (!this.options.global && !this.options.dryRun) {
+    if (!this.options.global && !this.options.dryRun &&
+        !(this.options.packageLockOnly && this.options.restoreMissingLockfileIntegrity)) {
       if (linked) {
         await this.#saveLinkedHiddenLockfile(isolatedTree)
       } else {
@@ -311,6 +318,37 @@ module.exports = cls => class Reifier extends cls {
     this.finishTracker('reify')
     timeEnd()
     return treeCheck(this.actualTree)
+  }
+
+  async #restoreLockfileOnly (options) {
+    // Limit this to an explicit, full-project metadata-only install. No new
+    // tarball downloads, reinstallation or dependency graph changes.
+    if (!this.options.packageLockOnly || !this.options.restoreMissingLockfileIntegrity ||
+        this.options.save === false || options.save === false ||
+        this.options.global || this.options.dryRun || !this.options.usePackageLock ||
+        this.options.installStrategy === 'linked' || !this.options.workspacesEnabled ||
+        this.options.workspaces.length || options.add?.length || options.rm?.length) {
+      return
+    }
+
+    const tasks = []
+    for (const node of this.idealTree.inventory.values()) {
+      if (node.integrity || !node.isRegistryDependency) {
+        continue
+      }
+      tasks.push(async () => {
+        const resolved = node.resolved && registryResolved(node.resolved, this.options)
+        const recovery = await restoreRegistryIntegrity(node, resolved, this.options, true)
+        if (!recovery || node.integrity) {
+          return
+        }
+        // Like ordinary lockfile generation, this pins expected archive bytes
+        // using registry metadata. A later real install verifies the archive.
+        node.integrity = recovery.integrity
+        node.resolved ||= recovery.resolved
+      })
+    }
+    await promiseCallLimit(tasks, { limit: 4, rejectLate: true })
   }
 
   async #reifyPackages () {
@@ -768,10 +806,12 @@ module.exports = cls => class Reifier extends cls {
           })
         }
       })
-      await pacote.extract(res, node.path, {
+      const recovery = await restoreRegistryIntegrity(node, resolved, this.options)
+      const extracted = await pacote.extract(res, node.path, {
         ...this.options,
-        resolved,
-        integrity: node.integrity,
+        resolved: recovery?.resolved || resolved,
+        integrity: recovery?.integrity || node.integrity,
+        ...(recovery ? { replaceRegistryHost: 'never' } : {}),
         // A node counts as "root" for allow-* enforcement if it satisfies at least one valid dependency edge declared by the project root or a workspace.
         // node.parent is unsafe here: after hoisting, transitive packages can have the project root as their tree parent.
         // In the linked strategy the store node has no edgesIn, so isolated-reifier precomputes isRootDependency from the source node's edges.
@@ -790,6 +830,14 @@ module.exports = cls => class Reifier extends cls {
         node.package.scripts = pkg.scripts
       }
       await this.#applyPatch(node)
+      // Only record the new pin after successful extraction using the registry
+      // digest. No previously recorded integrity or resolved URL is replaced.
+      if (recovery && !node.integrity &&
+          extracted?.resolved === recovery.resolved &&
+          ssri.parse(extracted.integrity)?.match(recovery.integrity)) {
+        node.integrity = recovery.integrity
+        node.resolved ||= recovery.resolved
+      }
       return
     }
 
