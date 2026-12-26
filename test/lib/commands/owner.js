@@ -628,6 +628,18 @@ t.test('workspaces', async t => {
     t.match(joinedOutput(), maintainers.map(m => `${m.name} <${m.email}>`).join('\n'))
   })
 
+  t.test('owner list <pkg> explicit workspace', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t, {
+      prefixDir: workspaceFixture,
+      config: {
+        workspace: 'workspace-a',
+      },
+    })
+    await registryPackage(t, npm.config.get('registry'), packageName)
+    await npm.exec('owner', ['list', packageName])
+    t.match(joinedOutput(), maintainers.map(m => `${m.name} <${m.email}>`).join('\n'))
+  })
+
   t.test('owner add implicit workspace', async t => {
     const { npm, joinedOutput } = await loadMockNpm(t, {
       prefixDir: workspaceFixture,
