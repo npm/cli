@@ -27,7 +27,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 1",
-  "Publishing to https://registry.npmjs.org/ with tag latest and default access (dry-run)",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and default access (dry-run)",
 ]
 `
 
@@ -45,7 +45,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 1",
-  "Publishing to https://registry.npmjs.org/ with tag latest and default access (dry-run)",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and default access (dry-run)",
 ]
 `
 
@@ -67,7 +67,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 1",
-  "Publishing to https://registry.npmjs.org/ with tag latest and default access (dry-run)",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and default access (dry-run)",
 ]
 `
 
@@ -85,7 +85,7 @@ exports[`test/lib/commands/publish.js TAP ignore-scripts > new package version 1
 
 exports[`test/lib/commands/publish.js TAP json > must match snapshot 1`] = `
 Array [
-  "Publishing to https://registry.npmjs.org/ with tag latest and default access",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and default access",
 ]
 `
 
@@ -191,7 +191,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 1",
-  "Publishing to https://registry.npmjs.org/ with tag latest and restricted access",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and restricted access",
 ]
 `
 
@@ -213,7 +213,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 1",
-  "Publishing to https://registry.npmjs.org/ with tag latest and public access",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and public access",
 ]
 `
 
@@ -243,7 +243,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 1",
-  "Publishing to https://registry.npmjs.org/ with tag latest and restricted access",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and restricted access",
 ]
 `
 
@@ -272,7 +272,7 @@ Array [
   "shasum: {sha}",
   "integrity: {integrity}
   "total files: 2",
-  "Publishing to https://registry.npmjs.org/ with tag latest and default access",
+  "Publishing to https://registry.npmjs.org/ with tag \\"latest\\" and default access",
 ]
 `
 
