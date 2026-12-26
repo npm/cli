@@ -944,6 +944,34 @@ t.test('install with lockfile-only orphans', async t => {
   })
 })
 
+t.test('install from a workspace that has its own workspaces', async t => {
+  const { npm, prefix } = await loadMockNpm(t, {
+    config: { audit: false },
+    chdir: dirs => path.join(dirs.prefix, 'project'),
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'root', workspaces: ['project'] }),
+      project: {
+        'package.json': JSON.stringify({ name: 'project', workspaces: ['child'] }),
+        child: {
+          'package.json': JSON.stringify({
+            name: 'child',
+            dependencies: { dep: 'file:../dep' },
+          }),
+        },
+        dep: {
+          'package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
+        },
+      },
+    },
+  })
+
+  await npm.exec('install', [])
+  const modules = path.join(prefix, 'project', 'node_modules')
+  t.ok(fs.existsSync(path.join(modules, 'child', 'package.json')), 'linked the child')
+  t.ok(fs.existsSync(path.join(modules, 'dep', 'package.json')), 'installed its dependency')
+  t.notOk(fs.existsSync(path.join(prefix, 'package-lock.json')), 'left the outer project alone')
+})
+
 t.test('should install in workspace with unhoisted module', async t => {
   const { npm, registry, assert } = await loadMockNpm(t, {
     prefixDir: workspaceMock(t, {
