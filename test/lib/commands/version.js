@@ -1,5 +1,5 @@
 const { readFileSync, statSync } = require('node:fs')
-const { resolve } = require('node:path')
+const { basename, resolve } = require('node:path')
 const t = require('tap')
 const _mockNpm = require('../../fixtures/mock-npm')
 const mockGlobals = require('@npmcli/mock-globals')
@@ -345,6 +345,39 @@ t.test('empty versions', async t => {
       )
 
       t.matchSnapshot(readFileSync(resolve(prefix, 'package-lock.json'), 'utf8'))
+    })
+
+    t.test('only the workspace root can be committed and tagged', async t => {
+      const gitTagVersion = {}
+      const { version } = await mockNpm(t, {
+        prefixDir: {
+          'package.json': JSON.stringify({
+            name: 'workspaces-test',
+            version: '1.0.0',
+            workspaces: ['workspace-a'],
+          }),
+          'workspace-a': {
+            'package.json': JSON.stringify({
+              name: 'workspace-a',
+              version: '1.0.0',
+            }),
+          },
+        },
+        mocks: {
+          libnpmversion: (_, opts) => {
+            gitTagVersion[basename(opts.path)] = opts.gitTagVersion
+            return '2.0.0'
+          },
+        },
+        config: {
+          workspaces: true,
+          'include-workspace-root': true,
+          'workspaces-update': false,
+        },
+      })
+
+      await version.exec(['major'])
+      t.strictSame(gitTagVersion, { prefix: true, 'workspace-a': false })
     })
 
     t.test('too many args', async t => {
