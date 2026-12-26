@@ -195,6 +195,31 @@ t.equal(d.parent, null, 'root has no parent')
 t.equal([...d.children][0].parent, d, 'parent of root child is root')
 t.equal(d.action, null, 'root has no action')
 
+t.test('moving a bundled link to the ideal tree keeps its installed target', t => {
+  const actual = new Node({ path: '/some/path' })
+  const ideal = new Node({ path: '/some/path' })
+  const bundler = parent => new Node({
+    parent,
+    pkg: { name: 'p', version: '1.0.0', dependencies: { a: '1' }, bundleDependencies: ['a'] },
+  })
+  const from = bundler(actual)
+  const to = bundler(ideal)
+  const b = new Node({ parent: from, pkg: { name: 'b', version: '1.0.0' } })
+  const a = new Link({ parent: from, name: 'a', target: b })
+  t.equal(a.inBundle, true)
+  t.equal(b.inBundle, false)
+
+  Diff.calculate({ actual, ideal })
+
+  t.equal(a.parent, to)
+  t.equal(a.target, b)
+  t.equal(b.linksIn.has(a), true)
+  t.equal(b.parent, to)
+  t.equal(ideal.inventory.get(b.location), b)
+  t.equal(actual.inventory.has(b), false)
+  t.end()
+})
+
 t.test('when a root is a link, traverse the target children', t => {
   t.plan(2)
   for (const global of [true, false]) {

@@ -11,6 +11,38 @@ const Node = require('../lib/node.js')
 const Link = require('../lib/link.js')
 const OverrideSet = require('../lib/override-set.js')
 
+t.test('updating a package above a cycle link keeps the installed ancestor', t => {
+  const tree = new Node({ path: '/some/path', pkg: { dependencies: { a: '1' } } })
+  const place = (from, name, version, dependencies, updateNames = []) => {
+    const parent = new Node({ sourceReference: from, path: from.path, pkg: { ...from.package } })
+    const dep = new Node({ parent, pkg: { name, version, dependencies } })
+    const edge = from.edgesOut.get(name)
+    return new PlaceDep({ dep, edge, updateNames, installStrategy: 'hoisted' }).placed
+  }
+
+  const a = place(tree, 'a', '1.0.0', { b: '1' })
+  const b = place(a, 'b', '1.0.0', { a: '2', b: '3' })
+  const old = place(b, 'a', '2.0.0', { b: '2' })
+  // Occupy b's child slot so the cycle closes beneath the package we update.
+  place(b, 'b', '3.0.0', {})
+  const b2 = place(old, 'b', '2.0.0', { a: '1' })
+  const inner = place(b2, 'a', '1.0.0', { b: '1' })
+  const link = place(inner, 'b', '1.0.0', { a: '2', b: '3' })
+  t.equal(link.isLink, true)
+  t.equal(link.target, b)
+  t.equal(link.isDescendantOf(old), true)
+
+  const { location } = link
+  const next = place(b, 'a', '2.0.1', {}, ['a'])
+  t.equal(tree.inventory.get('node_modules/b'), b)
+  t.equal(a.edgesOut.get('b').to, b)
+  t.equal(b.edgesOut.get('a').to, next)
+  t.equal(next.version, '2.0.1')
+  t.equal(tree.inventory.get(location), undefined)
+  t.equal(b.linksIn.has(link), false)
+  t.end()
+})
+
 t.test('placement tests', t => {
   const path = '/some/path'
 

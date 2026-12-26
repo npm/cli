@@ -68,6 +68,7 @@ class Node {
   #global
   #meta
   #root
+  #replacementParent
   #workspaces
 
   constructor (options) {
@@ -620,6 +621,10 @@ class Node {
   }
 
   set root (root) {
+    this.#setRoot(root, false)
+  }
+
+  #setRoot (root, detaching) {
     // setting to null means this is the new root
     // should only ever be one step
     while (root && root.root !== root) {
@@ -806,6 +811,10 @@ class Node {
 
         if (this.isLink) {
           const target = node.target
+          // Another link to the same realpath may also have lost its target.
+          if (!target) {
+            continue
+          }
           this[_target] = target
           this[_package] = target.package
           target.linksIn.add(this)
@@ -873,15 +882,16 @@ class Node {
     }
     for (const child of family) {
       if (child.root !== root) {
-        child.root = root
+        child.#setRoot(root, detaching || root === this)
       }
     }
 
-    // if we had a target, and didn't find one in the new root, then bring
-    // it over as well, but only if we're setting the link into a new root,
-    // as we don't want to lose the target any time we remove a link.
-    if (this.isLink && target && !this.target && root !== this) {
-      target.root = root
+    // Bring the target along when moving a link to another tree. When
+    // detaching a subtree, leave installed targets with their parents.
+    if (this.isLink && target && !this.target && root !== this &&
+        !(detaching && (target.parent || target.isRoot)) &&
+        !root.#replacementParent?.isDescendantOf(target)) {
+      target.#setRoot(root, detaching)
     }
 
     // tree should always be valid upon root setter completion.
@@ -1249,11 +1259,25 @@ class Node {
 
     // keep children when a node replaces another
     if (!this.isLink) {
-      for (const kid of node.children.values()) {
-        kid.parent = this
+      // The replacement may adopt children before joining the live tree.
+      // Do not pull an ancestor out of that tree while following their links.
+      if (this.isRoot && !node.isRoot) {
+        this.#replacementParent = node.resolveParent
+      }
+      try {
+        for (const kid of node.children.values()) {
+          kid.parent = this
+        }
+      } finally {
+        this.#replacementParent = null
       }
       if (node.isLink && node.target) {
-        node.target.root = null
+        if (node.isDescendantOf(node.target)) {
+          node.target.linksIn.delete(node)
+          node[_target] = null
+        } else {
+          node.target.root = null
+        }
       }
     }
 
