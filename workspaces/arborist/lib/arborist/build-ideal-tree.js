@@ -4,6 +4,7 @@ const PackageJson = require('@npmcli/package-json')
 const npa = require('npm-package-arg')
 const pacote = require('pacote')
 const cacache = require('cacache')
+const semver = require('semver')
 const {
   isRegistryResolvedTarball,
   registryResolved,
@@ -93,6 +94,24 @@ class DepsQueue {
   }
 }
 
+// How many manifests are fetched ahead at the same time, if maxsockets allows it.
+// Each one is parsed from the full packument, which can be tens of megabytes, so this also limits the memory that is used.
+const prefetchLimit = 14
+
+// The registry has answered, so there is no reason to ask again right away.
+const isAnswer = er => ['E404', 'ETARGET', 'ENOVERSIONS'].includes(er?.code)
+
+// The parsed spec if it is one for the registry.
+// An invalid one is left to the edge, which reports it.
+const registrySpec = (name, range) => {
+  try {
+    const spec = npa.resolve(name, range)
+    return spec.registry && spec
+  } catch {
+    return null
+  }
+}
+
 module.exports = cls => class IdealTreeBuilder extends cls {
   #complete
   #currentDep = null
@@ -104,6 +123,16 @@ module.exports = cls => class IdealTreeBuilder extends cls {
   #linkNodes = new Set()
   #loadFailures = new Set()
   #manifests = new Map()
+  #prefetching = false
+  #prefetchAbort = null
+  #prefetchCache = null
+  #prefetchActive = 0
+  #prefetchQueue = []
+  // the requests made ahead by spec, null once an edge has asked for it
+  #prefetches = new Map()
+  // the last request made ahead for each package
+  #packagePrefetches = new Map()
+  #projectNames = new Set()
   #mutateTree = false
   #packageExtensions = null
   #npmExtension = null
@@ -996,7 +1025,10 @@ This is a one-time fix-up, please be patient...
     // in the override list
     log.silly('idealTree', 'buildDeps')
     this.addTracker('idealTree', tree.name, '')
-    return this.#buildDepStep().then(timeEnd)
+    this.#startPrefetching()
+    return this.#buildDepStep()
+      .finally(() => this.#stopPrefetching())
+      .then(timeEnd)
   }
 
   async #buildDepStep () {
@@ -1105,7 +1137,12 @@ This is a one-time fix-up, please be patient...
 
     const tasks = []
     const peerSource = this.#peerSetSource.get(node) || node
-    for (const edge of this.#problemEdges(node)) {
+    const problemEdges = this.#problemEdges(node)
+    this.#addProjectNames(node)
+    for (const edge of problemEdges) {
+      this.#prefetchEdge(edge)
+    }
+    for (const edge of problemEdges) {
       if (edge.peerConflicted) {
         continue
       }
@@ -1268,6 +1305,7 @@ This is a one-time fix-up, please be patient...
           // if it fails at this point, though, don't worry because it may well be an optional dep that has gone missing
           // it'll fail later anyway
           for (const e of this.#problemEdges(placed)) {
+            this.#prefetchEdge(e)
             // XXX This is somehow load bearing.  This makes tests that print the ideal tree of a tree with tarball dependencies fail
             // This can't be changed or removed till we figure out why
             // The test is named "tarball deps with transitive tarball deps"
@@ -1476,28 +1514,210 @@ This is a one-time fix-up, please be patient...
     return isReleaseAgeExcluded(trustedSpecName(spec), minReleaseAgeExclude) ? null : before
   }
 
-  async #fetchManifest (spec, parent, edge) {
-    // Enforce allow-* gates before consulting the manifest cache so a cached entry from a different edge cannot bypass the policy.
-    this.#checkAllow(spec, edge)
-    const options = {
+  // Edges are resolved one at a time, because each one can depend on the previous one.
+  // So that this doesn't wait for the registry each time, manifests are fetched ahead: those of the edges that are up next, then those of their dependencies, and so on.
+  // This only fills the manifest cache. What is placed, and where, is still decided one edge at a time.
+  // Such a request is the one that the edge would make, only earlier: with the same options, and with all of the retries.
+  // With fewer retries, a lost connection would be enough to get an out of date manifest from the cache on disk, and that looks like any other answer.
+  #prefetchEdge (edge) {
+    const spec = registrySpec(edge.name, edge.spec)
+    // An optional peer may be met by a node that is already in the tree, and then its manifest is never needed.
+    if (spec && !edge.peerConflicted && edge.type !== 'peerOptional') {
+      this.#prefetch(spec)
+    }
+  }
+
+  #prefetchDeps (mani) {
+    // extensions can change what a manifest depends on
+    if (this.#npmExtension?.present || this.#packageExtensions?.present) {
+      return
+    }
+    const { peerDependencies, peerDependenciesMeta } = mani
+    const peers = this.legacyPeerDeps ? []
+      : Object.entries(peerDependencies || {}).filter(([name]) => !peerDependenciesMeta?.[name]?.optional)
+    const bundled = [mani.bundleDependencies].flat()
+    const deps = [...Object.entries({ ...mani.dependencies, ...mani.optionalDependencies }), ...peers]
+    for (const [name, range] of deps) {
+      if (bundled.includes(name) || this.#projectNames.has(name)) {
+        continue
+      }
+      const spec = registrySpec(name, range)
+      if (spec && !this.#isInTree(spec)) {
+        this.#prefetch(spec)
+      }
+    }
+  }
+
+  // The names that the project overrides, or takes from somewhere else than the registry, or uses as an alias.
+  // They may be private, and a manifest that depends on one says nothing about where the project takes it from.
+  // So the registry is not asked for them ahead of time. That is left to the edge, which knows.
+  #startPrefetching () {
+    const { packumentCache, allowRegistry = 'all' } = this.options
+    // Only the edge knows if it may use the registry when not all of them may.
+    this.#prefetching = allowRegistry === 'all'
+    this.#prefetchAbort = new AbortController()
+    const { signal } = this.#prefetchAbort
+    this.#prefetchCache = {
+      has: key => packumentCache.has(key),
+      get: key => packumentCache.get(key),
+      set: (key, packument) => {
+        // When a request fails, the answer is what the cache on disk has, even if that is out of date.
+        // Nobody may get such an answer only because the request was aborted.
+        signal.throwIfAborted()
+        packumentCache.set(key, packument)
+      },
+      delete: key => packumentCache.delete(key),
+    }
+    const collect = rules => {
+      for (const rule of rules.children.values()) {
+        this.#projectNames.add(rule.name)
+        collect(rule)
+      }
+    }
+    const { overrides } = this.idealTree.target
+    if (overrides) {
+      collect(overrides)
+    }
+    for (const node of this.idealTree.inventory.values()) {
+      this.#addProjectNames(node)
+    }
+  }
+
+  #addProjectNames (node) {
+    // only the project, its workspaces and other local folders are the top of a tree
+    if (node.isTop) {
+      for (const { name, spec } of node.edgesOut.values()) {
+        const parsed = registrySpec(name, spec)
+        if (!parsed || parsed.subSpec) {
+          this.#projectNames.add(name)
+        }
+      }
+    }
+  }
+
+  #isInTree (spec) {
+    // an edge looks for its own name, also if that is an alias
+    const { fetchSpec } = spec.subSpec || spec
+    for (const node of this.idealTree.inventory.query('name', spec.name)) {
+      if (semver.satisfies(node.version, fetchSpec, true)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  #prefetch (spec) {
+    // A workspace may satisfy the edge, and then its name must not be sent to the registry.
+    if (this.#prefetching && !this.idealTree.workspaces?.has(spec.name)) {
+      this.#prefetchQueue.push(spec)
+      this.#prefetchNext()
+    }
+  }
+
+  #prefetchNext () {
+    // One socket is left for the edge, so that it never has to wait for a request that may not be needed.
+    // Without maxSockets, npm-registry-fetch opens up to 12.
+    const limit = Math.min(prefetchLimit, (this.options.maxSockets ?? 12) - 1)
+    while (this.#prefetchActive < limit && this.#prefetchQueue.length) {
+      const wanted = this.#prefetchQueue.shift()
+      const options = {
+        ...this.#manifestOptions(wanted),
+        packumentCache: this.#prefetchCache,
+        signal: AbortSignal.any([this.#prefetchAbort.signal, this.options.signal].filter(Boolean)),
+      }
+      const spec = this.idealTree.meta.checkYarnLock(wanted, options)
+      // yarn.lock can point to somewhere else than the registry, which may only be allowed for the edge
+      if (spec.registry && !this.#manifests.has(spec.raw) && !this.#prefetches.has(spec.raw)) {
+        const { name } = spec.subSpec || spec
+        const request = { previous: this.#packagePrefetches.get(name) }
+        request.done = this.#prefetchManifest(spec, options, request)
+        this.#prefetches.set(spec.raw, request)
+        this.#packagePrefetches.set(name, request)
+      }
+    }
+  }
+
+  // Never rejects, because nobody may be waiting for it. What the edge has to know is kept in the request.
+  async #prefetchManifest (spec, options, request) {
+    this.#prefetchActive++
+    try {
+      // The packument is only in the cache once the previous request for the same package is done.
+      await request.previous?.done
+      if (request.previous?.failed) {
+        request.failed = true
+        return
+      }
+      const mani = await this.#requestManifest(spec, options)
+      this.#prefetchDeps(mani)
+    } catch (er) {
+      const limited = er.code === 'E429'
+      if (limited) {
+        // the registry wants to be asked less, not more
+        this.#prefetching = false
+        this.#prefetchQueue = []
+      }
+      request.failed = !isAnswer(er)
+      // If the edge was waiting for it, then these were the retries of the edge, and it fails.
+      // If not, the edge asks again. It also does if too much was asked for at the same time.
+      if (!request.failed || (request.wanted && !limited)) {
+        request.er = er
+      }
+    } finally {
+      this.#prefetchActive--
+      this.#prefetchNext()
+    }
+  }
+
+  #stopPrefetching () {
+    this.#prefetching = false
+    this.#prefetchAbort.abort()
+    this.#prefetchQueue = []
+    this.#prefetches.clear()
+    this.#packagePrefetches.clear()
+  }
+
+  #manifestOptions (spec, edge) {
+    return {
       ...this.options,
       avoid: this.#avoidRange(spec.name),
       fullMetadata: true,
       before: this.#releaseAgeBefore(spec),
       _isRoot: !!(edge?.from?.isProjectRoot || edge?.from?.isWorkspace),
     }
+  }
+
+  async #requestManifest (spec, options) {
+    log.silly('fetch manifest', spec.raw.replace(spec.rawSpec, redact(spec.rawSpec)))
+    const mani = await pacote.manifest(spec, options)
+    this.#manifests.set(spec.raw, mani)
+    return mani
+  }
+
+  async #fetchManifest (spec, parent, edge) {
+    // Enforce allow-* gates before consulting the manifest cache so a cached entry from a different edge cannot bypass the policy.
+    this.#checkAllow(spec, edge)
+    const options = this.#manifestOptions(spec, edge)
     // get the intended spec and stored metadata from yarn.lock file,
     // if available and valid.
     spec = this.idealTree.meta.checkYarnLock(spec, options)
 
+    if (!this.#manifests.has(spec.raw) && spec.registry) {
+      // Only the first edge gets the answer of a request made ahead, so that a package is asked for as often as without it.
+      const request = this.#prefetches.get(spec.raw)
+      this.#prefetches.set(spec.raw, null)
+      if (request) {
+        request.wanted = true
+      }
+      // Otherwise wait for the last one for the package, because then the packument is in the cache.
+      await (request || this.#packagePrefetches.get((spec.subSpec || spec).name))?.done
+      if (request?.er) {
+        throw request.er
+      }
+    }
     if (this.#manifests.has(spec.raw)) {
       return this.#manifests.get(spec.raw)
-    } else {
-      log.silly('fetch manifest', spec.raw.replace(spec.rawSpec, redact(spec.rawSpec)))
-      const mani = await pacote.manifest(spec, options)
-      this.#manifests.set(spec.raw, mani)
-      return mani
     }
+    return this.#requestManifest(spec, options)
   }
 
   async #nodeFromSpec (name, spec, parent, edge) {
