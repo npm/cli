@@ -102,6 +102,19 @@ t.test('editor failure', async t => {
   )
 })
 
+t.test('editor fails to spawn', async t => {
+  const { npm } = await loadMockNpm(t, npmConfig)
+
+  const semverPath = path.resolve(npm.prefix, 'node_modules', 'semver')
+  const err = Object.assign(new Error('spawn testeditor ENOENT'), { code: 'ENOENT' })
+  spawk.spawn('testeditor', [semverPath]).spawnError(err)
+
+  await t.rejects(
+    npm.exec('edit', ['semver']),
+    { code: 'ENOENT', message: 'spawn testeditor ENOENT' }
+  )
+})
+
 t.test('npm edit editor has flags', async t => {
   const { npm } = await loadMockNpm(t, {
     ...npmConfig,
