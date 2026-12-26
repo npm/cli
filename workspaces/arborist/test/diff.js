@@ -439,6 +439,23 @@ t.test('extraneous pruning in workspaces', async t => {
   t.matchSnapshot(pruneWsB, 'prune in workspace B')
 })
 
+t.test('children of nested fsChildren', async t => {
+  const tree = children => new Node({
+    path: '/path/to/root',
+    fsChildren: [{
+      path: '/path/to/root/a',
+      fsChildren: [{ path: '/path/to/root/a/b', children }],
+    }],
+  })
+  const x = { name: 'x', integrity: 'sha512-xxx' }
+  const y = { name: 'y', integrity: 'sha512-yyy' }
+  const { children } = Diff.calculate({ actual: tree([x]), ideal: tree([y]) })
+  t.strictSame(
+    children.map(({ action, actual, ideal }) => [action, (actual || ideal).location]),
+    [['REMOVE', 'a/b/node_modules/x'], ['ADD', 'a/b/node_modules/y']]
+  )
+})
+
 t.test('a removed patch forces a CHANGE even when other metadata matches', t => {
   const integrity = 'sha512-iWml6OqIudarD/AngxZbQoeX0QoPywHRJ2rJbCcB0l9BfL1c5+Tl433R3V+AU404jppRHZGBofm97m48yKTRiA=='
   const resolved = 'https://registry.npmjs.org/foo/-/foo-1.0.0.tgz'
