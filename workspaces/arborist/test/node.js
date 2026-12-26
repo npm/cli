@@ -396,6 +396,109 @@ t.test('adding two children that both have links into them', t => {
   t.end()
 })
 
+t.test('replacing a package keeps links through a sibling to an ancestor', async t => {
+  const path = '/path/to/root'
+  const meta = await Shrinkwrap.reset({ path, lockfileVersion: 3 })
+  const root = new Node({ path, meta })
+  const y = new Node({ parent: root, name: 'y' })
+  const x = new Node({ parent: y, pkg: { name: 'x', version: '1.0.0' } })
+  const sib = new Node({ parent: y, name: 'sib' })
+  const holder = new Node({ parent: x, name: 'holder' })
+  const toSib = new Link({ parent: holder, name: 'sib', target: sib })
+  const toY = new Link({ parent: sib, name: 'y', target: y })
+  const replacement = new Node({ pkg: { name: 'x', version: '1.0.1' } })
+
+  replacement.replace(x)
+
+  t.equal(y.parent, root)
+  t.equal(sib.parent, y)
+  t.equal(replacement.parent, y)
+  t.equal(holder.parent, replacement)
+  const { packages } = meta.commit()
+  for (const [link, target] of [[toSib, sib], [toY, y]]) {
+    t.equal(root.inventory.get(target.location), target)
+    t.equal(root.inventory.get(link.location), link)
+    t.equal(link.target, target)
+    t.equal(target.linksIn.has(link), true)
+    t.match(packages[link.location], { link: true, resolved: target.location })
+  }
+})
+
+t.test('replacing a package preserves links to an installed ancestor', t => {
+  const root = new Node({ path: '/path/to/root' })
+  const b = new Node({ parent: root, pkg: { name: 'b' } })
+  const a = new Node({ parent: b, pkg: { name: 'a', version: '1.0.0' } })
+  const c = new Node({ parent: a, pkg: { name: 'c' } })
+  const link = new Link({ parent: c, name: 'b', target: b })
+  const other = new Link({ parent: root, name: 'other', target: b })
+  const replacement = new Node({ pkg: { name: 'a', version: '2.0.0' } })
+  const { location } = link
+
+  replacement.replace(a)
+
+  t.equal(root.inventory.get('node_modules/b'), b)
+  t.equal(b.children.get('a'), replacement)
+  t.equal(c.parent, replacement)
+  t.equal(link.root, root)
+  t.equal(root.inventory.get(location), link)
+  t.equal(link.target, b)
+  t.equal(other.target, b)
+  t.equal(b.linksIn.has(link), true)
+  t.equal(b.linksIn.has(other), true)
+  t.end()
+})
+
+t.test('replacing a cycle link keeps its installed ancestor', t => {
+  const root = new Node({ path: '/path/to/root', pkg: { dependencies: { a: '1' } } })
+  const a = new Node({ parent: root, pkg: { name: 'a', version: '1.0.0' } })
+  const b = new Node({ parent: a, pkg: { name: 'b' } })
+  const link = new Link({ parent: b, name: 'a', target: a })
+  const replacement = new Node({ pkg: { name: 'a', version: '2.0.0' } })
+
+  replacement.replace(link)
+
+  t.equal(root.inventory.get('node_modules/a'), a)
+  t.equal(root.edgesOut.get('a').to, a)
+  t.equal(b.children.get('a'), replacement)
+  t.equal(replacement.root, root)
+  t.equal(link.target, null)
+  t.equal(a.linksIn.size, 0)
+  t.end()
+})
+
+t.test('replacing a package with only an fsChild detaches its link to the root', t => {
+  const root = new Node({ path: '/path/to/root' })
+  const a = new Node({ parent: root, name: 'a' })
+  const child = new Node({ fsParent: a, path: resolve(a.path, 'child') })
+  const link = new Link({ parent: child, name: 'root', target: root })
+  const replacement = new Node({ name: 'a' })
+
+  replacement.replace(a)
+
+  t.equal(root.root, root)
+  t.equal(root.children.get('a'), replacement)
+  t.equal(child.fsParent, a)
+  t.equal(child.root, a)
+  t.equal(link.target, null)
+  t.equal(root.linksIn.has(link), false)
+  t.end()
+})
+
+t.test('replacing the root leaves links from its fsChildren on the original root', t => {
+  const root = new Node({ path: '/path/to/root' })
+  const child = new Node({ fsParent: root, path: '/path/to/root/child' })
+  const link = new Link({ parent: child, name: 'root', target: root })
+  const replacement = new Node({ path: root.path })
+
+  replacement.replace(root)
+
+  t.equal(child.fsParent, root)
+  t.equal(link.target, root)
+  t.equal(root.linksIn.has(link), true)
+  t.equal(replacement.linksIn.size, 0)
+  t.end()
+})
+
 t.test('detaching a subtree with links to an ancestor and a sibling', t => {
   const root = new Node({ path: '/path/to/root', pkg: { dependencies: { y: '1' } } })
   const y = new Node({ parent: root, pkg: { name: 'y', version: '1.0.0' } })

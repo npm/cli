@@ -68,6 +68,7 @@ class Node {
   #global
   #meta
   #root
+  #replacementParent
   #workspaces
 
   constructor (options) {
@@ -888,7 +889,8 @@ class Node {
     // Bring the target along when moving a link to another tree. When
     // detaching a subtree, leave installed targets with their parents.
     if (this.isLink && target && !this.target && root !== this &&
-        !(detaching && target.parent)) {
+        !(detaching && (target.parent || target.isRoot)) &&
+        !root.#replacementParent?.isDescendantOf(target)) {
       target.#setRoot(root, detaching)
     }
 
@@ -1257,11 +1259,25 @@ class Node {
 
     // keep children when a node replaces another
     if (!this.isLink) {
-      for (const kid of node.children.values()) {
-        kid.parent = this
+      // The replacement may adopt children before joining the live tree.
+      // Do not pull an ancestor out of that tree while following their links.
+      if (this.isRoot && !node.isRoot) {
+        this.#replacementParent = node.resolveParent
+      }
+      try {
+        for (const kid of node.children.values()) {
+          kid.parent = this
+        }
+      } finally {
+        this.#replacementParent = null
       }
       if (node.isLink && node.target) {
-        node.target.root = null
+        if (node.isDescendantOf(node.target)) {
+          node.target.linksIn.delete(node)
+          node[_target] = null
+        } else {
+          node.target.root = null
+        }
       }
     }
 
