@@ -4,7 +4,9 @@ if (process.platform === 'win32') {
   process.env.ARBORIST_DEBUG = 0
 }
 
+const { once } = require('node:events')
 const { join, basename, resolve, relative } = require('node:path')
+const { Readable } = require('node:stream')
 const pacote = require('pacote')
 const { get: getFetcher } = require('pacote/lib/fetcher.js')
 const t = require('tap')
@@ -1566,6 +1568,575 @@ t.test('push conflicted peer deps deeper into the tree to solve', async t => {
   const path = resolve(fixtures, 'testing-peer-dep-conflict-chain/override-dep')
   createRegistry(t, true)
   t.matchSnapshot(await printIdeal(path))
+})
+
+t.test('fetching manifests ahead', async t => {
+  // Counts what pacote is asked for at the same time, and keeps what it was asked for ahead of time.
+  // The package named slow is only delivered once the one named by waitFor was, or has failed.
+  // The package named hangs is never delivered.
+  const spyManifest = (t, waitFor, delay = 20) => {
+    const { manifest } = pacote
+    const spy = { active: 0, peak: 0, ahead: [] }
+    let done
+    const waited = new Promise((resolve, reject) => {
+      done = resolve
+      setTimeout(() => reject(new Error(`${waitFor} was not asked for`)), 10_000).unref()
+    })
+    waited.catch(() => {})
+    pacote.manifest = async (spec, opts) => {
+      spy.peak = Math.max(spy.peak, ++spy.active)
+      if (opts.signal) {
+        spy.ahead.push(spec.name)
+        spy.signal = opts.signal
+      }
+      try {
+        if (spec.name === 'hangs') {
+          done()
+          await once(opts.signal, 'abort')
+          throw new Error('aborted')
+        }
+        if (spec.name === 'slow') {
+          await waited
+        }
+        return await manifest(spec, opts)
+      } finally {
+        spy.active--
+        if (spec.name === waitFor) {
+          // give what follows from it the time to be asked for
+          setTimeout(done, delay)
+        }
+      }
+    }
+    t.teardown(() => {
+      pacote.manifest = manifest
+    })
+    return spy
+  }
+  // Every name that is asked for must be mocked, and every mock must be used, or the test fails.
+  // The responses stay fresh if maxAge is not 0, so each test needs a cache of its own.
+  const mockPackages = (t, packages, registry = createRegistry(t, false), maxAge = 300) => {
+    for (const [name, packument] of Object.entries(packages)) {
+      const packuments = registry.packuments([].concat(packument), name)
+      registry.nock = registry.nock.get(`/${npa(name).escapedName}`)
+        .reply(200, registry.manifest({ name, packuments }), { 'cache-control': `public, max-age=${maxAge}` })
+    }
+    return registry
+  }
+  const build = (t, pkg, { files, ...opt } = {}) => {
+    const path = t.testdir({ cache: {}, 'package.json': JSON.stringify(pkg), ...files })
+    return buildIdeal(path, { cache: join(path, 'cache'), ...opt })
+  }
+  const version = (dependencies = {}, extra = {}) => ({ version: '1.0.0', dependencies, ...extra })
+
+  await t.test('is done for all levels, up to a limit', async t => {
+    // one socket is left for the edges, and everything is there before they need it
+    for (const [maxSockets, limit] of [[undefined, 11], [15, 14], [5, 4], [1, 1]]) {
+      const names = Array.from({ length: 20 }, (_, i) => `dep-${i}`)
+      const deps = Object.fromEntries(names.map(name => [name, '1.0.0']))
+      mockPackages(t, {
+        a: version({ b: '1.0.0' }),
+        b: version(deps),
+        slow: version(),
+        ...Object.fromEntries(names.map(name => [name, version()])),
+      })
+      const { manifest } = pacote
+      const spy = spyManifest(t, maxSockets === 1 ? 'a' : 'dep-19')
+      const tree = await build(t, { dependencies: { a: '1.0.0', slow: '1.0.0' } }, { maxSockets })
+      pacote.manifest = manifest
+      t.equal(tree.children.size, 23, 'everything is placed')
+      t.equal(spy.ahead.length, maxSockets === 1 ? 0 : 23)
+      if (maxSockets !== 1) {
+        t.equal(spy.peak, limit, 'as many at the same time as the limit allows')
+      }
+    }
+  })
+
+  await t.test('does not wait for a slow package', async t => {
+    // c is only known from the manifest of b, and nothing is placed before all deps of the root are there
+    mockPackages(t, { a: version({ b: '1.0.0' }), b: version({ c: '1.0.0' }), c: version(), slow: version() })
+    spyManifest(t, 'c')
+    const tree = await build(t, { dependencies: { a: '1.0.0', slow: '1.0.0' } })
+    t.strictSame([...tree.children.keys()].sort(), ['a', 'b', 'c', 'slow'])
+  })
+
+  await t.test('does not wait for what is not needed', async t => {
+    await t.test('when the tree is done', async t => {
+      // a would get the newer b, which depends on hangs, but the b of the root is good enough
+      mockPackages(t, {
+        a: version({ b: '^1.0.0' }),
+        b: [{ version: '1.0.0' }, { version: '1.1.0', dependencies: { hangs: '1.0.0' } }],
+        slow: version(),
+      })
+      const spy = spyManifest(t)
+      const tree = await build(t, { dependencies: { a: '1.0.0', b: '1.0.0', slow: '1.0.0' } })
+      t.strictSame([...tree.children.keys()].sort(), ['a', 'b', 'slow'])
+      t.ok(spy.ahead.includes('hangs'), 'it was asked for')
+      t.equal(spy.signal.aborted, true, 'and then given up')
+    })
+
+    await t.test('when the build has failed', async t => {
+      mockPackages(t, {
+        a: version({}, { peerDependencies: { b: '2.0.0' } }),
+        b: [{ version: '1.0.0' }, { version: '2.0.0' }],
+      })
+      const spy = spyManifest(t)
+      await t.rejects(build(t, { dependencies: { a: '1.0.0', b: '1.0.0', hangs: '1.0.0' } }), { code: 'ERESOLVE' })
+      t.equal(spy.signal.aborted, true)
+    })
+
+    await t.test('when the caller gives up', async t => {
+      mockPackages(t, { a: version() })
+      const caller = new AbortController()
+      const { manifest } = pacote
+      let asked = 0
+      // both the request ahead and the one of the edge get a signal here
+      pacote.manifest = async (spec, opts) => {
+        if (spec.name !== 'hangs') {
+          return manifest(spec, opts)
+        }
+        asked++
+        setTimeout(() => caller.abort(), 20)
+        await once(opts.signal, 'abort')
+        throw new Error('aborted')
+      }
+      t.teardown(() => {
+        pacote.manifest = manifest
+      })
+      await t.rejects(build(t, { dependencies: { a: '1.0.0', hangs: '1.0.0' } }, { signal: caller.signal }), { message: 'aborted' })
+      t.equal(asked, 1)
+    })
+  })
+
+  const reset = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+  const retryOnce = { fetchRetries: 1, fetchRetryFactor: 1, fetchRetryMintimeout: 1, fetchRetryMaxtimeout: 1 }
+
+  await t.test('lets the edge ask again when something went wrong', async t => {
+    const cutOff = () => new Readable({
+      read () {
+        this.destroy(reset)
+      },
+    })
+    const faults = {
+      'not JSON': nock => nock.reply(200, '<html>'),
+      'cut off': nock => nock.reply(200, cutOff),
+      'connection lost': nock => nock.replyWithError(reset),
+      'not authorized': nock => nock.reply(401),
+      'not found': nock => nock.reply(404),
+      'server error': nock => nock.reply(503),
+      'too many requests': nock => nock.reply(429, {}, { 'retry-after': '60' }),
+    }
+    for (const [name, fault] of Object.entries(faults)) {
+      await t.test(name, async t => {
+        const registry = createRegistry(t, false)
+        registry.nock = fault(registry.nock.get('/c'))
+        mockPackages(t, { a: version({}, { optionalDependencies: { c: '1.0.0' } }), c: version({ d: '1.0.0' }), d: version() }, registry)
+        const tree = await build(t, { dependencies: { a: '1.0.0' } })
+        t.strictSame([...tree.children.keys()].sort(), ['a', 'c', 'd'])
+      })
+    }
+
+    await t.test('before a dep of the project needed it', async t => {
+      const registry = createRegistry(t, false)
+      registry.nock = registry.nock.get('/c').reply(503)
+      mockPackages(t, { slow: version(), c: version() }, registry)
+      const spy = spyManifest(t, 'c')
+      const tree = await build(t, { dependencies: { slow: '1.0.0', c: '1.0.0' } })
+      t.strictSame([...tree.children.keys()].sort(), ['c', 'slow'])
+      t.strictSame(spy.ahead, ['slow', 'c'])
+    })
+  })
+
+  await t.test('has all the retries of the edge that waits for it', async t => {
+    const registry = createRegistry(t, false)
+    registry.nock = registry.nock.get('/a').times(2).reply(503)
+    const spy = spyManifest(t)
+    await t.rejects(build(t, { dependencies: { a: '1.0.0' } }, retryOnce), { code: 'E503' })
+    t.strictSame(spy.ahead, ['a'])
+    t.equal(spy.peak, 1, 'and the edge does not start all over again')
+  })
+
+  await t.test('does not use an old answer from the cache', async t => {
+    await t.test('when the first try goes wrong', async t => {
+      const path = t.testdir({ cache: {}, 'package.json': JSON.stringify({ dependencies: { a: '^1.0.0' } }) })
+      const cache = join(path, 'cache')
+      const registry = mockPackages(t, { a: version({ b: '^1.0.0' }), b: version() }, undefined, 0)
+      await buildIdeal(path, { cache })
+      for (const name of ['a', 'b']) {
+        registry.nock = registry.nock.get(`/${name}`).replyWithError(reset)
+      }
+      const versions = deps => [version(deps), { ...version(deps), version: '1.1.0' }]
+      mockPackages(t, { a: versions({ b: '^1.0.0' }), b: versions() }, registry)
+      const tree = await buildIdeal(path, { cache, ...retryOnce })
+      t.equal(tree.children.get('a').version, '1.1.0')
+      t.equal(tree.children.get('b').version, '1.1.0')
+    })
+
+    await t.test('when it is given up', async t => {
+      // as above, unneeded is only a dependency of the b that is not used
+      const packages = {
+        a: version({ b: '^1.0.0' }),
+        b: [{ version: '1.0.0' }, { version: '1.1.0', dependencies: { unneeded: '1.0.0' } }],
+        slow: version(),
+      }
+      const path = t.testdir({ cache: {}, 'package.json': JSON.stringify({ dependencies: { unneeded: '1.0.0' } }) })
+      const cache = join(path, 'cache')
+      const registry = mockPackages(t, { unneeded: version() }, undefined, 0)
+      await buildIdeal(path, { cache })
+      registry.nock = registry.nock.get('/unneeded').delay(2000).reply(503)
+      mockPackages(t, packages, registry)
+      fs.writeFileSync(join(path, 'package.json'), JSON.stringify({ dependencies: { a: '1.0.0', b: '1.0.0', slow: '1.0.0' } }))
+
+      spyManifest(t, 'b')
+      const { manifest } = pacote
+      let givenUp
+      pacote.manifest = (spec, opts) => {
+        const request = manifest(spec, opts)
+        if (spec.name === 'unneeded') {
+          givenUp = request
+        }
+        return request
+      }
+      const packumentCache = new Map()
+      const tree = await buildIdeal(path, { cache, packumentCache })
+      t.strictSame([...tree.children.keys()].sort(), ['a', 'b', 'slow'])
+      await t.rejects(givenUp, { name: 'AbortError' })
+      t.strictSame([...packumentCache.keys()].map(key => basename(key)).sort(), ['a', 'b', 'slow'])
+    })
+  })
+
+  await t.test('asks for nothing else ahead when the registry gets too many requests', async t => {
+    const registry = createRegistry(t, false)
+    registry.nock = registry.nock.get('/limited').reply(429)
+    mockPackages(t, { limited: version(), slow: version({ b: '1.0.0' }), b: version({ c: '1.0.0' }), c: version() }, registry)
+    const spy = spyManifest(t, 'limited')
+    const tree = await build(t, { dependencies: { limited: '1.0.0', slow: '1.0.0' } })
+    t.equal(tree.children.size, 4)
+    t.strictSame(spy.ahead.sort(), ['limited', 'slow'])
+  })
+
+  await t.test('does not try another range of a package that failed', async t => {
+    // each range could wait for as long as a request may take
+    const registry = createRegistry(t, false)
+    registry.nock = registry.nock.get('/c').reply(503)
+    mockPackages(t, { a: version({ c: '^1.0.0' }), b: version({ c: '1.0.0' }), c: version(), slow: version() }, registry)
+    // the edges are free to ask for each range
+    mockPackages(t, { c: version() }, registry)
+    const spy = spyManifest(t, 'b')
+    await build(t, { dependencies: { a: '1.0.0', b: '1.0.0', slow: '1.0.0' } })
+    t.equal(spy.ahead.filter(name => name === 'c').length, 1)
+  })
+
+  await t.test('can do with odd metadata', async t => {
+    mockPackages(t, {
+      a: version({ b: '1.0.0' }, { peerDependencies: null, peerDependenciesMeta: null }),
+      b: version({ c: '1.0.0' }, { peerDependencies: { c: '1.0.0' }, peerDependenciesMeta: null }),
+      c: version(null, { optionalDependencies: null }),
+      slow: version(),
+    })
+    const spy = spyManifest(t, 'c')
+    const tree = await build(t, { dependencies: { a: '1.0.0', slow: '1.0.0' } })
+    t.equal(tree.children.size, 4)
+    t.strictSame(spy.ahead.sort(), ['a', 'b', 'c', 'slow'])
+  })
+
+  await t.test('does not ask for names that the project provides', async t => {
+    const packages = {
+      a: version({ b: '^1.0.0' }),
+      b: version({ c: '^1.0.0', private: '^1.0.0' }),
+      c: version(),
+    }
+    const private_ = { 'package.json': JSON.stringify({ name: 'private', version: '1.0.0' }) }
+
+    await t.test('as a local dependency', async t => {
+      // the slow package keeps the local one from being placed before b is there
+      mockPackages(t, { ...packages, slow: version() })
+      spyManifest(t, 'b')
+      const tree = await build(t, {
+        dependencies: { a: '^1.0.0', private: 'file:./private', slow: '^1.0.0' },
+      }, { files: { private: private_ } })
+      t.equal(tree.children.get('private').isLink, true)
+    })
+
+    await t.test('as a workspace', async t => {
+      mockPackages(t, { ...packages, slow: version() })
+      spyManifest(t, 'b')
+      const tree = await build(t, {
+        workspaces: ['private'],
+        dependencies: { a: '^1.0.0', slow: '^1.0.0' },
+      }, { files: { private: private_ } })
+      t.equal(tree.children.get('private').isLink, true)
+    })
+
+    await t.test('as an override', async t => {
+      mockPackages(t, packages)
+      const tree = await build(t, {
+        dependencies: { a: '^1.0.0' },
+        overrides: { b: { private: 'file:./private' } },
+      }, { files: { private: private_ } })
+      t.equal(tree.children.get('private').isLink, true)
+    })
+
+    for (const [type, pkg] of [
+      ['local dependency', { dependencies: { other: 'file:./other' } }],
+      ['workspace', { workspaces: ['other'] }],
+    ]) {
+      await t.test(`as a local dependency of a ${type}`, async t => {
+        mockPackages(t, { ...packages, slow: version() })
+        spyManifest(t, 'b')
+        const dependencies = { a: '^1.0.0', private: 'file:../private', slow: '^1.0.0' }
+        const other = { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0', dependencies }) }
+        const tree = await build(t, pkg, { files: { private: private_, other } })
+        t.equal([...tree.inventory.query('name', 'b')][0].edgesOut.get('private').to.isLink, true)
+      })
+    }
+
+    await t.test('for a version that is not used', async t => {
+      // the newer b is only seen ahead of time, and the workspace is resolved after everything else
+      mockPackages(t, {
+        a: version({ b: '^1.0.0' }),
+        b: [{ version: '1.0.0' }, { version: '1.1.0', dependencies: { private: '^1.0.0', c: '1.0.0' } }],
+        c: version(),
+        slow: version(),
+      })
+      spyManifest(t, 'c')
+      const other = { 'package.json': JSON.stringify({ name: 'other', version: '1.0.0', dependencies: { private: 'file:../private' } }) }
+      const tree = await build(t, {
+        workspaces: ['other'],
+        dependencies: { a: '1.0.0', b: '1.0.0', slow: '1.0.0' },
+      }, { files: { private: private_, other } })
+      t.equal(tree.children.get('b').version, '1.0.0')
+    })
+
+    await t.test('as an alias', async t => {
+      mockPackages(t, { ...packages, '@private/pkg': version(), slow: version() })
+      spyManifest(t, 'b')
+      const tree = await build(t, { dependencies: { a: '^1.0.0', private: 'npm:@private/pkg@^1.0.0', slow: '^1.0.0' } })
+      t.equal(tree.children.get('private').packageName, '@private/pkg')
+    })
+  })
+
+  await t.test('does not ask for what is not needed', async t => {
+    // none of the packages that are left out here are mocked
+    mockPackages(t, {
+      a: version({ bundled: '1.0.0', locked: '^1.0.0', alias: 'npm:target@^1.0.0' }, {
+        bundleDependencies: ['bundled'],
+        peerDependencies: { b: '1.0.0', 'optional-peer': '1.0.0' },
+        peerDependenciesMeta: { 'optional-peer': { optional: true } },
+      }),
+      b: version(),
+      slow: version(),
+    })
+    spyManifest(t, 'b')
+    const tree = await build(t, { dependencies: { locked: '^1.0.0' } }, {
+      files: {
+        'package-lock.json': JSON.stringify({
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            '': { dependencies: { locked: '^1.0.0' } },
+            'node_modules/alias': { name: 'target', version: '1.0.0', resolved: 'https://registry.npmjs.org/target/-/target-1.0.0.tgz' },
+            'node_modules/locked': {
+              version: '1.0.0',
+              resolved: 'https://registry.npmjs.org/locked/-/locked-1.0.0.tgz',
+              dependencies: { alias: 'npm:target@^1.0.0' },
+            },
+          },
+        }),
+      },
+      add: ['a@1.0.0', 'slow@1.0.0'],
+    })
+    t.strictSame([...tree.children.keys()].sort(), ['a', 'alias', 'b', 'locked', 'slow'])
+  })
+
+  await t.test('asks for what only has the name of something in the tree', async t => {
+    // alias is installed as an alias of target, so neither of the two is what m depends on
+    for (const name of ['alias', 'target']) {
+      await t.test(name, async t => {
+        mockPackages(t, {
+          a: version({ m: '1.0.0' }),
+          m: version({ alias: '^2.0.0', target: '^1.0.0' }),
+          alias: { version: '2.0.0' },
+          target: version(),
+          slow: version(),
+        })
+        // m is not placed before this one is there
+        spyManifest(t, name)
+        const tree = await build(t, { dependencies: { locked: '^1.0.0' } }, {
+          files: {
+            'package-lock.json': JSON.stringify({
+              lockfileVersion: 3,
+              requires: true,
+              packages: {
+                '': { dependencies: { locked: '^1.0.0' } },
+                'node_modules/alias': { name: 'target', version: '1.0.0', resolved: 'https://registry.npmjs.org/target/-/target-1.0.0.tgz' },
+                'node_modules/locked': {
+                  version: '1.0.0',
+                  resolved: 'https://registry.npmjs.org/locked/-/locked-1.0.0.tgz',
+                  dependencies: { alias: 'npm:target@^1.0.0' },
+                },
+              },
+            }),
+          },
+          add: ['a@1.0.0', 'slow@1.0.0'],
+        })
+        t.strictSame([...tree.children.keys()].sort(), ['a', 'alias', 'locked', 'm', 'slow', 'target'])
+      })
+    }
+  })
+
+  await t.test('does not ask for what an extension takes away', async t => {
+    await t.test('packageExtensions', async t => {
+      mockPackages(t, { a: version({ b: '1.0.0' }, { peerDependencies: { unwanted: '1.0.0' } }), b: version(), slow: version() })
+      const spy = spyManifest(t, 'a')
+      const tree = await build(t, {
+        dependencies: { a: '1.0.0', slow: '1.0.0' },
+        packageExtensions: { a: { peerDependenciesMeta: { unwanted: { optional: true } } } },
+      })
+      t.strictSame([...tree.children.keys()].sort(), ['a', 'b', 'slow'])
+      t.strictSame(spy.ahead, ['a', 'slow', 'b'], 'b is still asked for ahead once a is placed')
+    })
+
+    await t.test('npm-extension', async t => {
+      mockPackages(t, { a: version({ unwanted: '1.0.0' }), slow: version() })
+      spyManifest(t, 'a')
+      const tree = await build(t, { dependencies: { a: '1.0.0', slow: '1.0.0' } }, {
+        files: {
+          '.npm-extension.cjs': `module.exports.transformManifest = pkg => {
+            delete pkg.dependencies.unwanted
+            return pkg
+          }`,
+        },
+      })
+      t.strictSame([...tree.children.keys()].sort(), ['a', 'slow'])
+    })
+  })
+
+  await t.test('does not ask for an optional peer that a package in the tree can meet', async t => {
+    // s@1 is placed first and does not suit z, but the s@2 of b does
+    mockPackages(t, {
+      a: version({ s: '^1.0.0' }),
+      b: version({ s: '^2.0.0' }),
+      s: ['1.0.0', '2.0.0', '3.0.0'],
+      z: version({}, { peerDependencies: { s: '^2.0.0 || ^3.0.0' }, peerDependenciesMeta: { s: { optional: true } } }),
+    })
+    const spy = spyManifest(t)
+    const tree = await build(t, { dependencies: { a: '1.0.0', b: '1.0.0', z: '1.0.0' } })
+    t.equal(tree.children.get('s').version, '2.0.0')
+    t.equal(spy.ahead.filter(name => name === 's').length, 2)
+  })
+
+  await t.test('does not ask for peers with legacyPeerDeps', async t => {
+    mockPackages(t, { a: version({}, { peerDependencies: { b: '1.0.0' } }), slow: version() })
+    spyManifest(t, 'a')
+    const tree = await build(t, { dependencies: { a: '1.0.0', slow: '1.0.0' } }, { legacyPeerDeps: true })
+    t.strictSame([...tree.children.keys()].sort(), ['a', 'slow'])
+  })
+
+  await t.test('asks for a package once, also with several ranges and aliases', async t => {
+    mockPackages(t, {
+      a: version({ c: '^1.0.0', 'c-alias': 'npm:c@1.0.0' }),
+      b: version({ c: '1.0.0' }),
+      c: [{ version: '1.0.0' }, { version: '1.1.0' }],
+    })
+    const tree = await build(t, { dependencies: { a: '1.0.0', b: '1.0.0' } })
+    t.equal(tree.children.get('c-alias').version, '1.0.0')
+  })
+
+  await t.test('believes the registry when it does not have a package', async t => {
+    const registry = mockPackages(t, { a: version() })
+    registry.nock = registry.nock.get('/missing').reply(404)
+    await t.rejects(build(t, { dependencies: { a: '1.0.0', missing: '1.0.0' } }), { code: 'E404' })
+  })
+
+  await t.test('leaves it to the edge when not all of them may use the registry', async t => {
+    mockPackages(t, { a: version() })
+    const spy = spyManifest(t)
+    const tree = await build(t, { dependencies: { a: '1.0.0' } }, { allowRegistry: 'root' })
+    t.strictSame([...tree.children.keys()], ['a'])
+    t.strictSame(spy.ahead, [])
+  })
+
+  await t.test('leaves an invalid spec to the edge', async t => {
+    mockPackages(t, { a: version({ b: 'not@a@spec' }) })
+    await t.rejects(build(t, { dependencies: { a: '1.0.0' } }), { code: 'EINVALIDTAGNAME' })
+  })
+
+  await t.test('takes ranges that are one version in yarn.lock from one manifest', async t => {
+    mockPackages(t, { a: version({ c: '^1.0.0' }), b: version({ c: '1.x' }), c: [{ version: '1.0.0' }, { version: '1.1.0' }] })
+    const { manifest } = pacote
+    t.teardown(() => {
+      pacote.manifest = manifest
+    })
+    const asked = []
+    pacote.manifest = (spec, ...args) => {
+      asked.push(spec.raw)
+      return manifest(spec, ...args)
+    }
+    const tree = await build(t, { dependencies: { a: '1.0.0', b: '1.0.0' } }, {
+      files: {
+        'yarn.lock': 'c@1.x, c@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.npmjs.org/c/-/c-1.0.0.tgz"\n',
+      },
+    })
+    t.equal(tree.children.get('c').version, '1.0.0')
+    t.strictSame(asked.sort(), ['a@1.0.0', 'b@1.0.0', 'c@1.0.0'])
+  })
+
+  await t.test('leaves what yarn.lock takes from somewhere else to the edge', async t => {
+    // allowed for the root only, so a request that does not say that it is for the root would fail with EALLOWREMOTE
+    const registry = createRegistry(t, false)
+    registry.nock = registry.nock.get('/remote.tgz').reply(404)
+    const spy = spyManifest(t)
+    await t.rejects(build(t, { dependencies: { a: '^1.0.0' } }, {
+      files: {
+        'yarn.lock': 'a@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.npmjs.org/remote.tgz"\n',
+      },
+      allowRemote: 'root',
+    }), { code: 'E404' })
+    t.strictSame(spy.ahead, [])
+  })
+})
+
+t.test('does not ask the registry for a workspace that satisfies a dep', async t => {
+  // a now wants the newer b, which is the workspace, but still has an old copy in the lockfile
+  const { manifest } = pacote
+  t.teardown(() => {
+    pacote.manifest = manifest
+  })
+  pacote.manifest = async spec => t.fail(`${spec} was asked for`)
+  const path = t.testdir({
+    'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { workspaces: ['packages/*'] },
+        'node_modules/a': { resolved: 'packages/a', link: true },
+        'node_modules/b': { resolved: 'packages/b', link: true },
+        'packages/a': { name: 'a', version: '1.0.0', dependencies: { b: '^1.0.0' } },
+        'packages/a/node_modules/b': {
+          version: '1.0.0',
+          resolved: 'https://registry.npmjs.org/b/-/b-1.0.0.tgz',
+        },
+        'packages/b': { name: 'b', version: '2.0.0' },
+      },
+    }),
+    packages: {
+      a: {
+        'package.json': JSON.stringify({ name: 'a', version: '1.0.0', dependencies: { b: '^2.0.0' } }),
+      },
+      b: {
+        'package.json': JSON.stringify({ name: 'b', version: '2.0.0' }),
+      },
+    },
+  })
+
+  // disable treeCheck since it fails while the old copy is replaced, with or without a request
+  const ArboristNoTreeCheck = t.mock('../../lib/arborist', {
+    '../../lib/tree-check.js': tree => tree,
+  })
+  const tree = await new ArboristNoTreeCheck({ path, cache }).buildIdealTree()
+  t.notOk(tree.inventory.get('packages/a/node_modules/b'), 'the old copy is gone')
+  t.ok(tree.inventory.get('packages/b'), 'the workspace is used')
 })
 
 t.test('do not continually re-resolve deps that failed to load', async t => {
@@ -5483,7 +6054,7 @@ t.test('overrides with bundledDependencies', async t => {
     const barPacks = registry.packuments(['1.0.0', '2.0.0'], 'bar')
     await registry.package({ manifest: registry.manifest({ name: 'b', packuments: bPacks }) })
     await registry.package({ manifest: registry.manifest({ name: 'c', packuments: cPacks }) })
-    await registry.package({ manifest: registry.manifest({ name: 'bar', packuments: barPacks }), times: 2 })
+    await registry.package({ manifest: registry.manifest({ name: 'bar', packuments: barPacks }) })
 
     const path = t.testdir({
       'package.json': JSON.stringify({
