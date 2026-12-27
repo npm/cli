@@ -361,3 +361,66 @@ t.test('skipProjectConfig: returns null when only package.json is set', async t 
   const result = await resolveAllowScripts(npm, { skipProjectConfig: true })
   t.strictSame(result, { policy: null, source: null })
 })
+
+for (const allowScripts of [true, false, 'canvas', '', ['canvas'], [], null, 1, 0]) {
+  t.test(`rejects malformed allowScripts shape ${JSON.stringify(allowScripts)}`, async t => {
+    const { npm } = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({ name: 'p', allowScripts }),
+        '.npmrc': 'allow-scripts = canvas',
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    await t.rejects(
+      resolveAllowScripts(npm),
+      { code: 'EALLOWSCRIPTS', message: /"allowScripts" must be an object/ }
+    )
+  })
+}
+
+for (const value of ['false', 'true', 0, 1, null, {}, []]) {
+  t.test(`rejects non-boolean allowScripts value ${JSON.stringify(value)}`, async t => {
+    const { npm } = await mockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify({
+          name: 'p',
+          // A string "false" deny must not be silently dropped while the
+          // broader allow entry for the same package stays in effect.
+          allowScripts: { sharp: true, 'sharp@0.33.2': value },
+        }),
+      },
+    })
+    const resolveAllowScripts = loadResolver(t)
+    await t.rejects(
+      resolveAllowScripts(npm),
+      { code: 'EALLOWSCRIPTS', message: /entry "sharp@0\.33\.2" must be true or false/ }
+    )
+  })
+}
+
+t.test('malformed package.json allowScripts is skipped for global installs', async t => {
+  const { npm } = await mockNpm(t, {
+    config: { global: true },
+    homeDir: { '.npmrc': 'allow-scripts = canvas' },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'p', allowScripts: 'sharp' }),
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(npm)
+  t.equal(result.source, '.npmrc')
+  t.strictSame(result.policy, { canvas: true })
+})
+
+t.test('malformed package.json allowScripts is skipped with skipProjectConfig', async t => {
+  const { npm } = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'p', allowScripts: { sharp: 'false' } }),
+      '.npmrc': 'allow-scripts = canvas',
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(npm, { skipProjectConfig: true })
+  t.equal(result.source, '.npmrc')
+  t.strictSame(result.policy, { canvas: true })
+})
