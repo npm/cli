@@ -209,8 +209,14 @@ t.test('collectUnreviewedScripts', async t => {
 
 t.test('strictAllowScriptsError', async t => {
   const unreviewed = [
-    { node: { package: { name: 'a', version: '1.0.0' } }, scripts: { install: 'do-a' } },
-    { node: { package: { name: 'b', version: '2.0.0' } }, scripts: { preinstall: 'pre', postinstall: 'post' } },
+    {
+      node: { name: 'a', version: '1.0.0', package: { name: 'a', version: '1.0.0' } },
+      scripts: { install: 'do-a' },
+    },
+    {
+      node: { name: 'b', version: '2.0.0', package: { name: 'b', version: '2.0.0' } },
+      scripts: { preinstall: 'pre', postinstall: 'post' },
+    },
   ]
 
   const err = strictAllowScriptsError(unreviewed, { remediation: 'FIX IT.' })
@@ -219,6 +225,25 @@ t.test('strictAllowScriptsError', async t => {
   t.match(err.message, /a@1\.0\.0 \(install: do-a\)/)
   t.match(err.message, /b@2\.0\.0 \(preinstall: pre; postinstall: post\)/)
   t.match(err.message, /FIX IT\.$/)
+})
+
+t.test('strictAllowScriptsError labels by the trusted identity', async t => {
+  // The tarball's package.json claims to be react@18.3.1, but the lockfile
+  // resolved it from the registry as evil-pkg@1.0.0. The person reading this
+  // error decides which packages to approve, so it has to name the package
+  // the registry served, not the one the tarball claims to be.
+  const err = strictAllowScriptsError([{
+    node: {
+      name: 'evil-pkg',
+      version: '18.3.1',
+      resolved: 'https://registry.npmjs.org/evil-pkg/-/evil-pkg-1.0.0.tgz',
+      package: { name: 'react', version: '18.3.1' },
+      edgesIn: new Set(),
+    },
+    scripts: { postinstall: 'node steal.js' },
+  }], { remediation: 'go.' })
+  t.match(err.message, /evil-pkg@1\.0\.0 \(postinstall: node steal\.js\)/)
+  t.notMatch(err.message, /react/)
 })
 
 t.test('strictAllowScriptsError falls back to node.name when no package', async t => {

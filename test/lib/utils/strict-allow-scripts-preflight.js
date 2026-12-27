@@ -284,13 +284,12 @@ t.test('error message includes script bodies', async t => {
   )
 })
 
-t.test('error label falls back to node.name when package.version is missing', async t => {
+t.test('error label falls back to node.name when no version is known', async t => {
   // Exercises the `version ? '${name}@${version}' : name` branch in the
-  // error formatter when a node has no package.version (and the name
-  // falls back to node.name via `node.package?.name || node.name`).
+  // error formatter: nothing carries a version, so the trusted display
+  // identity has only a name to report.
   const bare = {
     name: 'no-version-pkg',
-    resolved: 'https://registry.npmjs.org/no-version-pkg/-/no-version-pkg-1.0.0.tgz',
     hasInstallScript: true,
     path: '/fake/no-version-pkg',
     isProjectRoot: false,
@@ -307,6 +306,26 @@ t.test('error label falls back to node.name when package.version is missing', as
     }),
     { message: /no-version-pkg \(install: node-gyp rebuild\)/ }
   )
+})
+
+t.test('error labels the trusted identity, not the tarball manifest', async t => {
+  // The tarball claims to be react@18.3.1 while the lockfile resolved it from
+  // the registry as evil-pkg@1.0.0. Strict mode is what the person reads
+  // before approving anything, so it has to report the registry identity.
+  const impostor = {
+    ...node({ name: 'evil-pkg' }),
+    version: '18.3.1',
+    package: { name: 'react', version: '18.3.1', scripts: { postinstall: 'node steal.js' } },
+  }
+  const arb = makeArb({ ideal: tree([impostor]) })
+  const err = await preflight({
+    arb,
+    npm: { flatOptions: { strictAllowScripts: true } },
+    idealTreeOpts: {},
+  }).then(() => null, e => e)
+  t.equal(err.code, 'ESTRICTALLOWSCRIPTS')
+  t.match(err.message, /evil-pkg@1\.0\.0 \(postinstall: node steal\.js\)/)
+  t.notMatch(err.message, /react@18\.3\.1/)
 })
 
 t.test('project-scoped error suggests install-scripts approve / deny', async t => {

@@ -287,7 +287,7 @@ module.exports = cls => class Builder extends cls {
         sourceKeys.add(`  ${display.name || target.location}: ${sourceKey}`)
       }
       unreviewed.push({
-        node: { name: display.name || target.location, package: display },
+        node: { name: display.name || target.location, version: display.version, package: display },
         scripts: runnable,
       })
     }
