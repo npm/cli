@@ -1836,6 +1836,41 @@ t.test('env-replaced config from files is not clobbered when saving', async (t) 
   t.match(rc, 'test=${TEST}', '${TEST} is present, not parsed')
 })
 
+t.test('a save that fails leaves the old file as it was', async t => {
+  const full = async (file, data, opts) => {
+    await fs.promises.writeFile(file, data.slice(0, 1), opts)
+    throw Object.assign(new Error('no space left'), { code: 'ENOSPC', syscall: 'write' })
+  }
+  const FullConfig = t.mock('../', {
+    ...fsMocks,
+    '../lib/replace-file.js': t.mock('../lib/replace-file.js', {
+      'node:fs/promises': { ...fs.promises, writeFile: full },
+    }),
+  })
+  for (const where of ['user', 'project']) {
+    await t.test(where, async t => {
+      const path = t.testdir({
+        'package.json': '{}',
+        '.npmrc': 'test=project',
+        home: { '.npmrc': 'test=user' },
+      })
+      const c = new FullConfig({
+        shorthands: {},
+        argv: ['node', __filename, `--userconfig=${path}/home/.npmrc`],
+        env: {},
+        definitions: { test: { default: '' }, other: { default: '' } },
+        cwd: path,
+        npmPath: path,
+      })
+      await c.load()
+      c.set('other', 'value', where)
+      await t.rejects(c.save(where), { code: 'ENOSPC' })
+      const file = where === 'user' ? `${path}/home/.npmrc` : `${path}/.npmrc`
+      t.equal(readFileSync(file, 'utf8'), `test=${where}`)
+    })
+  }
+})
+
 t.test('umask', async t => {
   const mockUmask = async (t, umask) => {
     const path = t.testdir()

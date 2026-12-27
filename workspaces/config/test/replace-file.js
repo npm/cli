@@ -1,11 +1,11 @@
 const t = require('tap')
 const fs = require('node:fs')
-const { devNull } = require('node:os')
+const { constants, devNull } = require('node:os')
 const { basename, dirname, join } = require('node:path')
 
 const windows = process.platform === 'win32'
-const fail = (code, syscall) => async () => {
-  throw Object.assign(new Error(code), { code, syscall })
+const fail = (code, props) => async () => {
+  throw Object.assign(new Error(code), { code, ...props })
 }
 
 const mockReplace = (t, mocks = {}) => {
@@ -38,9 +38,9 @@ t.test('replaces a file', async t => {
       }
 
       const [[, temp, , opts]] = called('writeFile')
-      t.equal(dirname(temp), dirname(fs.realpathSync(file)))
+      t.equal(dirname(temp), dirname(fs.realpathSync.native(file)))
       t.match(basename(temp), /^\..+\.swp$/)
-      t.strictSame(opts, { flag: 'wx', flush: true, mode: 0o600 })
+      t.strictSame(opts, { flag: 'wx', mode: 0o600 })
       t.strictSame(called('rename').map(c => c[1]), [temp])
     })
   }
@@ -57,22 +57,27 @@ t.test('creates a file that is not there yet', async t => {
   }
 })
 
-t.test('keeps the old file when the write fails part way', async t => {
-  const failures = [
-    ['ENOSPC', 'write'],
-    // node has no name for EDQUOT
-    ['Unknown system error -122', 'write'],
-    ['EIO', 'fsync'],
-    ['EIO', 'close'],
-  ]
-  for (const [code, syscall] of failures) {
-    await t.test(`${code} ${syscall}`, async t => {
+t.test('keeps the old file when the new content cannot be stored', async t => {
+  const failures = {
+    'full disk': ['ENOSPC', { syscall: 'write' }],
+    'any other write error': ['ETIMEDOUT', { syscall: 'write' }],
+    'error on close': ['EIO', { syscall: 'close' }],
+    'no room to create the file': ['ENOSPC', { syscall: 'open' }],
+  }
+  if (constants.errno.EDQUOT) {
+    failures['full quota'] = ['Unknown system error', {
+      syscall: 'open',
+      errno: -constants.errno.EDQUOT,
+    }]
+  }
+  for (const [name, [code, props]] of Object.entries(failures)) {
+    await t.test(name, async t => {
       const dir = t.testdir({ npmrc: 'old' })
       const file = join(dir, 'npmrc')
       const { replaceFile } = mockReplace(t, {
         writeFile: async (path, data, opts) => {
           await fs.promises.writeFile(path, data.slice(0, 1), opts)
-          await fail(code, syscall)()
+          await fail(code, props)()
         },
       })
       await t.rejects(replaceFile(file, 'new', 0o600), { code })
@@ -144,7 +149,7 @@ t.test('writes to the file itself when it cannot be replaced', async t => {
 t.test('never replaces something that is not a regular file', async t => {
   const { replaceFile, called } = mockReplace(t, {
     realpath: async (path) => path,
-    access: async () => {},
+    open: async () => ({ close: async () => {} }),
     writeFile: async () => {},
     chmod: async () => {},
   })
