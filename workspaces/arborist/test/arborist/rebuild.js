@@ -257,6 +257,45 @@ t.test('workspaces bypass the allowScripts gate (owner-managed)', async t => {
   )
 })
 
+t.test('dryRun skips lifecycle scripts and bin links', async t => {
+  const script = `node -e "require('fs').writeFileSync('built', '')"`
+  const path = t.testdir({
+    'package.json': JSON.stringify({ name: 'root', workspaces: ['a'] }),
+    node_modules: { a: t.fixture('symlink', '../a') },
+    a: {
+      'package.json': JSON.stringify({
+        name: 'a',
+        version: '1.0.0',
+        bin: 'cli.js',
+        scripts: { preinstall: script, prepare: script, install: script, postinstall: script },
+      }),
+      'cli.js': '#!/usr/bin/env node\n',
+    },
+  })
+  const built = resolve(path, 'a/built')
+  const bin = resolve(path, 'node_modules/.bin/a')
+
+  const dry = newArb({ path, dryRun: true, foregroundScripts: true })
+  await dry.rebuild()
+  t.equal(dry.scriptsRun.size, 0)
+  t.notOk(fs.existsSync(built), 'no script ran')
+  t.notOk(fs.existsSync(bin), 'no bin was linked')
+
+  const perCallDry = newArb({ path, foregroundScripts: true })
+  await perCallDry.rebuild({ dryRun: true })
+  t.equal(perCallDry.scriptsRun.size, 0)
+  t.notOk(fs.existsSync(built), 'no script ran with per-call dryRun')
+  t.notOk(fs.existsSync(bin), 'no bin was linked with per-call dryRun')
+
+  const arb = newArb({ path, dryRun: false, foregroundScripts: true })
+  await arb.rebuild()
+  t.strictSame([...arb.scriptsRun].map(s => s.event), [
+    'preinstall', 'prepare', 'install', 'postinstall',
+  ])
+  t.ok(fs.existsSync(built), 'scripts ran')
+  t.ok(fs.existsSync(bin), 'bin was linked')
+})
+
 t.test('do nothing if ignoreScripts=true and binLinks=false', async t => {
   const path = fixture(t, 'testing-rebuild-bundle-reified')
   const file = resolve(path, 'node_modules/@isaacs/testing-rebuild-bundle-a/node_modules/@isaacs/testing-rebuild-bundle-b/cwd')
