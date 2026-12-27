@@ -8,8 +8,6 @@ const { resolve, dirname, join } = require('node:path')
 const { homedir } = require('node:os')
 const {
   readFile,
-  writeFile,
-  chmod,
   unlink,
   stat,
   mkdir,
@@ -37,6 +35,7 @@ const typeDefs = require('./type-defs.js')
 const nerfDart = require('./nerf-dart.js')
 const envReplace = require('./env-replace.js')
 const parseField = require('./parse-field.js')
+const replaceFile = require('./replace-file.js')
 const setEnvs = require('./set-envs.js')
 
 // types that can be saved back to
@@ -896,9 +895,8 @@ class Config {
     }
     const dir = dirname(conf.source)
     await mkdir(dir, { recursive: true })
-    await writeFile(conf.source, iniData, 'utf8')
     const mode = where === 'user' ? 0o600 : 0o666
-    await chmod(conf.source, mode)
+    await replaceFile(conf.source, iniData, mode)
   }
 
   clearCredentialsByURI (uri, level = 'user') {
