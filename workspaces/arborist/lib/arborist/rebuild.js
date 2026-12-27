@@ -334,7 +334,9 @@ module.exports = cls => class Builder extends cls {
   }
 
   async #addToBuildSet (node, set, refreshed = false) {
-    if (set.has(node) || this[_trashList].has(node.path) || this[_trashList].has(node.target.path)) {
+    // A link can lose its target between selecting nodes and building the queue.
+    if (!node.target || set.has(node) ||
+        this[_trashList].has(node.path) || this[_trashList].has(node.target.path)) {
       return
     }
 
