@@ -1372,6 +1372,38 @@ t.test('oidc token exchange - no provenance', t => {
     },
   }))
 
+  t.test('custom subpath registry (slashless) success github', async t => {
+    const nock = require('nock')
+    const { npm, joinedOutput } = await mockOidc(t, {
+      oidcOptions: { github: true },
+      publish: false,
+      config: {
+        registry: 'https://registry.zzz.org/custom/subpath',
+      },
+      mockGithubOidcOptions: {
+        audience: 'npm:registry.zzz.org',
+        idToken: githubPrivateIdToken,
+      },
+    })
+    const exchangeNock = nock('https://registry.zzz.org')
+      .post('/custom/subpath/-/npm/v1/oidc/token/exchange/package/@npmcli%2ftest-package')
+      .matchHeader('authorization', `Bearer ${githubPrivateIdToken}`)
+      .reply(200, { token: 'exchange-token' })
+    const versionsNock = nock('https://registry.zzz.org')
+      .get('/custom/subpath/@npmcli%2ftest-package')
+      .reply(200, { versions: {} })
+    const publishNock = nock('https://registry.zzz.org')
+      .put('/custom/subpath/@npmcli%2ftest-package')
+      .matchHeader('authorization', 'Bearer exchange-token')
+      .reply(200, {})
+
+    await npm.exec('publish', [])
+    t.ok(exchangeNock.isDone(), 'exchanged OIDC token against subpath registry')
+    t.ok(versionsNock.isDone(), 'checked existing versions against subpath registry')
+    t.ok(publishNock.isDone(), 'published with exchanged token against subpath registry')
+    t.match(joinedOutput(), '+ @npmcli/test-package@1.0.0')
+  })
+
   t.test('custom registry scoped config success github', oidcPublishTest({
     oidcOptions: { github: true },
     config: {

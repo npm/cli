@@ -36,31 +36,49 @@ const setup = async t => {
   })
   const ci = { GITLAB: true }
   const responses = [{ token: exchangeToken }]
+  const exchangeCalls = []
+  const fetchCalls = []
+  let fetchResponse = {
+    ok: false,
+    status: 500,
+    json: async () => ({}),
+  }
   const { oidc } = tmock(t, '{LIB}/utils/oidc.js', {
     'ci-info': ci,
     'npm-registry-fetch': {
-      json: async (_url, opts) => {
+      json: async (url, opts) => {
+        exchangeCalls.push({ url, opts })
         const response = responses.shift()
         if (response instanceof Error) {
           throw response
         }
         if (typeof response === 'function') {
-          return response(opts)
+          return response(opts, url)
         }
         return response
       },
     },
-    'make-fetch-happen': async () => ({
-      ok: false,
-      status: 500,
-      json: async () => ({}),
-    }),
+    'make-fetch-happen': async (url, opts) => {
+      fetchCalls.push({ url, opts })
+      return typeof fetchResponse === 'function' ? fetchResponse(url, opts) : fetchResponse
+    },
   })
   const run = async (opts = { ...npm.flatOptions }, registryUrl = registry) => {
     await oidc({ packageName: 'test-package', registry: registryUrl, opts, config: npm.config })
     return opts
   }
-  return { npm, ci, responses, run, oidc }
+  return {
+    npm,
+    ci,
+    responses,
+    exchangeCalls,
+    fetchCalls,
+    setFetchResponse: r => {
+      fetchResponse = r
+    },
+    run,
+    oidc,
+  }
 }
 
 for (const failure of [
@@ -236,4 +254,150 @@ t.test('does not copy package-specific fallback options into the next package', 
   const nextOpts = await run()
   t.equal(firstOpts[authTokenKey], 'package-specific-token')
   t.equal(nextOpts[authTokenKey], fallbackToken)
+})
+
+t.test('skips OIDC and clears prior token when registry does not use HTTPS', async t => {
+  const { npm, ci, responses, exchangeCalls, fetchCalls, run, oidc } = await setup(t)
+  npm.config.set(authTokenKey, fallbackToken, 'user')
+  const firstOpts = await run()
+  t.equal(firstOpts[authTokenKey], exchangeToken)
+  t.equal(exchangeCalls.length, 1)
+
+  for (const insecureRegistry of [
+    'http://registry.npmjs.org/',
+    'HTTP://registry.npmjs.org/',
+    'file:///tmp/registry',
+    'ftp://registry.npmjs.org/',
+  ]) {
+    const nextOpts = await run(undefined, insecureRegistry)
+    t.equal(exchangeCalls.length, 1, `never exchanges OIDC token for ${insecureRegistry}`)
+    t.equal(fetchCalls.length, 0, `never calls GitHub endpoint for ${insecureRegistry}`)
+    t.equal(firstOpts[authTokenKey], fallbackToken, 'restores prior request options')
+    t.equal(nextOpts[authTokenKey], fallbackToken, 'preserves fallback token in new options')
+    t.equal(npm.config.get(authTokenKey, 'cli'), undefined, 'clears prior cli token')
+  }
+
+  // GitHub Actions discovery with HTTP registry skips before requesting GitHub id_token
+  delete process.env.NPM_ID_TOKEN
+  ci.GITLAB = false
+  ci.GITHUB_ACTIONS = true
+  await run(undefined, 'http://registry.npmjs.org/')
+  t.equal(fetchCalls.length, 0, 'never requests GitHub id_token for HTTP registry')
+  t.equal(exchangeCalls.length, 1, 'never exchanges token for HTTP registry')
+
+  // Undefined / invalid registry is handled without throwing and still clears prior token
+  process.env.NPM_ID_TOKEN = 'identity-token'
+  ci.GITHUB_ACTIONS = false
+  ci.GITLAB = true
+  responses.push({ token: 'second-exchange-token' })
+  const secondOpts = await run()
+  t.equal(secondOpts[authTokenKey], 'second-exchange-token')
+  await oidc({ packageName: 'test-package', registry: undefined, opts: secondOpts, config: npm.config })
+  t.equal(secondOpts[authTokenKey], fallbackToken, 'clears token on undefined registry')
+  t.equal(npm.config.get(authTokenKey, 'cli'), undefined)
+
+  // Uppercase HTTPS scheme is normalized and accepted
+  responses.push({ token: 'third-exchange-token' })
+  const thirdOpts = await run(undefined, 'HTTPS://registry.npmjs.org/')
+  t.equal(exchangeCalls.length, 3, 'accepts uppercase HTTPS registry')
+  t.equal(thirdOpts[authTokenKey], 'third-exchange-token')
+})
+
+t.test('skips GitHub OIDC request when request URL is non-HTTPS or contains credentials', async t => {
+  const { npm, ci, exchangeCalls, fetchCalls, setFetchResponse, responses, run } = await setup(t)
+  npm.config.set(authTokenKey, fallbackToken, 'user')
+  const firstOpts = await run()
+  t.equal(firstOpts[authTokenKey], exchangeToken)
+  t.equal(exchangeCalls.length, 1)
+
+  delete process.env.NPM_ID_TOKEN
+  ci.GITLAB = false
+  ci.GITHUB_ACTIONS = true
+
+  for (const badUrl of [
+    'http://github.com/actions/id-token',
+    'HTTP://github.com/actions/id-token',
+    'https://user:pass@github.com/actions/id-token',
+  ]) {
+    process.env.ACTIONS_ID_TOKEN_REQUEST_URL = badUrl
+    const nextOpts = await run()
+    t.equal(fetchCalls.length, 0, `never sends request token to ${badUrl}`)
+    t.equal(exchangeCalls.length, 1, `never exchanges token for ${badUrl}`)
+    t.equal(firstOpts[authTokenKey], fallbackToken, 'restores prior request options')
+    t.equal(nextOpts[authTokenKey], fallbackToken, 'preserves fallback token')
+    t.equal(npm.config.get(authTokenKey, 'cli'), undefined, 'clears prior cli token')
+  }
+
+  // Control: HTTPS GitHub request URL succeeds and disables redirects
+  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://github.com/actions/id-token'
+  setFetchResponse({
+    ok: true,
+    status: 200,
+    json: async () => ({ value: 'gh-id-token' }),
+  })
+  responses.push({ token: 'gh-exchange-token' })
+  const okOpts = await run()
+  t.equal(fetchCalls.length, 1, 'fetches id_token over HTTPS')
+  t.equal(fetchCalls[0].opts.redirect, 'error', 'disables redirects on GitHub token request')
+  t.equal(exchangeCalls.length, 2, 'exchanges fetched GitHub id_token')
+  t.equal(okOpts[authTokenKey], 'gh-exchange-token')
+})
+
+t.test('explicit NPM_ID_TOKEN bypasses non-HTTPS GitHub request URL', async t => {
+  const { ci, exchangeCalls, fetchCalls, run } = await setup(t)
+  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'http://github.com/actions/id-token'
+  ci.GITLAB = false
+  ci.GITHUB_ACTIONS = true
+
+  const opts = await run()
+  t.equal(fetchCalls.length, 0, 'does not call GitHub request URL when NPM_ID_TOKEN is set')
+  t.equal(exchangeCalls.length, 1, 'exchanges explicit NPM_ID_TOKEN over HTTPS registry')
+  t.equal(opts[authTokenKey], exchangeToken)
+})
+
+t.test('preserves registry subpath, strips userinfo, and scopes auth key on exchange', async t => {
+  const { npm, responses, exchangeCalls, run } = await setup(t)
+  const cases = [
+    {
+      input: 'https://registry.example.com/npm/subpath/',
+      token: 'subpath-token-slash',
+    },
+    {
+      input: 'https://registry.example.com/npm/subpath',
+      token: 'subpath-token-slashless',
+    },
+    {
+      input: 'https://user:secret@registry.example.com/npm/subpath/',
+      token: 'subpath-token-userinfo',
+    },
+  ]
+
+  responses.length = 0
+  for (const { input, token } of cases) {
+    const before = exchangeCalls.length
+    responses.push({ token })
+    const opts = await run({
+      ...npm.flatOptions,
+      registry: input,
+      '//registry.example.com/:_authToken': 'root-token',
+    }, input)
+    t.equal(exchangeCalls.length, before + 1, `performed one exchange for ${input}`)
+    const call = exchangeCalls.at(-1)
+    t.equal(
+      call.url.href,
+      'https://registry.example.com/npm/subpath/-/npm/v1/oidc/token/exchange/package/test-package',
+      `preserves subpath and strips userinfo for ${input}`
+    )
+    t.equal(
+      call.opts['//registry.example.com/npm/subpath/:_authToken'],
+      'identity-token',
+      'scopes exchange auth key to normalized subpath'
+    )
+    t.equal(opts['//registry.example.com/npm/subpath/:_authToken'], token)
+    t.equal(
+      npm.config.getCredentialsByURI('https://registry.example.com/npm/subpath/').token,
+      token,
+      'config credential lookup sees normalized subpath token'
+    )
+  }
 })
