@@ -36,9 +36,9 @@ module.exports = cls => class Builder extends cls {
     bin: [],
   }
 
-  async rebuild ({ nodes, handleOptionalFailure = false } = {}) {
+  async rebuild ({ nodes, handleOptionalFailure = false, dryRun = this.options.dryRun } = {}) {
     // nothing to do if we're not building anything!
-    if (this.options.ignoreScripts && !this.options.binLinks) {
+    if (dryRun || (this.options.ignoreScripts && !this.options.binLinks)) {
       return
     }
 

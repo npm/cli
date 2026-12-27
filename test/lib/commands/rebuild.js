@@ -54,6 +54,46 @@ t.test('no args', async t => {
   )
 })
 
+for (const [name, args, global] of [
+  ['all packages', [], false],
+  ['a matching package', ['a@1'], false],
+  ['a global package', ['a'], true],
+]) {
+  t.test(`dry-run skips scripts and bin links for ${name}`, async t => {
+    const { npm, joinedOutput } = await setupMockNpm(t, {
+      config: {
+        global,
+        'dry-run': true,
+        'foreground-scripts': true,
+        'dangerously-allow-all-scripts': true,
+      },
+      [global ? 'globalPrefixDir' : 'prefixDir']: {
+        node_modules: {
+          a: {
+            'package.json': JSON.stringify({
+              name: 'a',
+              version: '1.0.0',
+              bin: 'cli.js',
+              scripts: {
+                preinstall: `node -e "require('fs').writeFileSync('binding.node', 'preinstall')"`,
+                install: `node -e "require('fs').writeFileSync('binding.node', 'rebuilt')"`,
+                postinstall: `node -e "require('fs').writeFileSync('binding.node', 'postinstall')"`,
+              },
+            }),
+            'cli.js': '#!/usr/bin/env node\n',
+            'binding.node': 'original',
+          },
+        },
+      },
+    })
+
+    await npm.exec('rebuild', args)
+    t.equal(fs.readFileSync(resolve(npm.dir, 'a/binding.node'), 'utf8'), 'original')
+    t.notOk(fs.existsSync(resolve(npm.bin, 'a')), 'no bin was linked')
+    t.equal(joinedOutput(), 'would rebuild dependencies')
+  })
+}
+
 t.test('filter by pkg name', async t => {
   const { npm, prefix: path } = await setupMockNpm(t, {
     prefixDir: {

@@ -5922,7 +5922,8 @@ Usage:
 npm rebuild [<package-spec>] ...]
 
 Options:
-[-g|--global] [--no-bin-links] [--foreground-scripts] [--ignore-scripts]
+[-g|--global] [--no-bin-links] [--dry-run] [--foreground-scripts]
+[--ignore-scripts]
 [--allow-scripts <package-list> [--allow-scripts <package-list> ...]]
 [--strict-allow-scripts] [--dangerously-allow-all-scripts]
 [-w|--workspace <workspace-name> [-w|--workspace <workspace-name> ...]]
@@ -5933,6 +5934,9 @@ Options:
 
   --bin-links
     Tells npm to create symlinks (or \`.cmd\` shims on Windows) for package
+
+  --dry-run
+    Indicates that you don't want npm to make any changes and that it should
 
   --foreground-scripts
     Run all build scripts (ie, \`preinstall\`, \`install\`, and
@@ -5974,6 +5978,7 @@ alias: rb
 
 #### \`global\`
 #### \`bin-links\`
+#### \`dry-run\`
 #### \`foreground-scripts\`
 #### \`ignore-scripts\`
 #### \`allow-scripts\`

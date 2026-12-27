@@ -15,6 +15,8 @@ This command does the following:
 1. Execute lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`)
 2. Links bins depending on whether bin links are enabled
 
+With `--dry-run`, npm skips lifecycle scripts and leaves binaries and bin links unchanged.
+
 This command is particularly useful in scenarios including but not limited to:
 
 1. Installing a new version of **node.js**, where you need to recompile all your C++ add-ons with the updated binary.
