@@ -14,3 +14,22 @@ t.test('no args', async t => {
 
   await exec()
 })
+
+t.test('separates the execution package metadata path from the install path', async t => {
+  const paths = []
+  const { exec } = setup(t, {
+    mocks: {
+      '../../lib/run-script': ({ path, runPath, flatOptions }) => {
+        paths.push({ path, runPath })
+        t.notOk('runPackagePath' in flatOptions, 'execution metadata path does not leak into flat options')
+      },
+    },
+  })
+
+  await exec({ path: '/project', runPath: '/project/nested' })
+  await exec({ path: '/project', runPath: '/project/workspace', runPackagePath: '/project/workspace' })
+  t.same(paths, [
+    { path: '/project', runPath: '/project/nested' },
+    { path: '/project/workspace', runPath: '/project/workspace' },
+  ])
+})
