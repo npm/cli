@@ -1,4 +1,5 @@
 const parseField = require('../lib/parse-field.js')
+const { validate: validateUmask } = require('../lib/umask.js')
 const t = require('tap')
 const { resolve } = require('node:path')
 
@@ -37,6 +38,8 @@ t.equal(parseField('1234', 'maxsockets', opts), 1234, 'number is parsed')
 t.equal(parseField('0888', 'umask', opts), '0888',
   'invalid umask is not parsed (will warn later)')
 t.equal(parseField('0777', 'umask', opts), 0o777, 'valid umask is parsed')
+t.equal(parseField('0', 'umask', opts), 0, 'single zero umask is parsed')
+t.equal(validateUmask({}, 'umask', '0'), true, 'single zero umask validates')
 t.equal(parseField('777', 'umask', opts), 777, 'valid umask is parsed')
 
 t.same(parseField('2020', 'before', opts), new Date('2020'), 'date is parsed')
