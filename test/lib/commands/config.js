@@ -540,6 +540,47 @@ t.test('config get private key', async t => {
   )
 })
 
+t.test('config protects credentials in keys that are not valid nerf-darts', async t => {
+  // a valid nerf-dart starts with //, these are common mistakes
+  const keys = [
+    'localhost:8080/:_authToken',
+    'https://localhost:8080/:_authToken',
+    'nerfdart:_password',
+    'nerfdart/:username',
+    '@scope:_authToken',
+  ]
+  const homeDir = {
+    '.npmrc': keys.map(k => `${k}=a-secret-value`).join('\n'),
+  }
+
+  t.test('list', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t, { homeDir })
+    await npm.exec('config', ['list'])
+    t.notMatch(joinedOutput(), 'a-secret-value', 'does not show the values')
+    for (const k of keys) {
+      t.match(joinedOutput(), `${k} = (protected)`, `${k} is protected`)
+    }
+  })
+
+  t.test('list --json', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t, { homeDir, config: { json: true } })
+    await npm.exec('config', ['list'])
+    t.match(joinedOutput(), '"json": true')
+    t.notMatch(joinedOutput(), 'a-secret-value', 'does not show the values')
+  })
+
+  t.test('get', async t => {
+    const { npm } = await loadMockNpm(t, { homeDir })
+    for (const k of keys) {
+      await t.rejects(
+        npm.exec('config', ['get', k]),
+        /option is protected/,
+        `${k} rejects with protected string`
+      )
+    }
+  })
+})
+
 t.test('config redacted values', async t => {
   const { npm, joinedOutput, clearOutput } = await loadMockNpm(t)
 
