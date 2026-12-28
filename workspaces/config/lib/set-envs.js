@@ -6,8 +6,11 @@
 // Return the env key if this is a thing that belongs in the env.
 // Ie, if the key isn't a @scope, //nerf.dart, or _private,
 // and the value is a string or array.  Otherwise return false.
+// A _private field is withheld wherever it appears in the key, so that a
+// credential saved under a key that is not a valid //nerf.dart, such as
+// `registry.example.com/:_authToken`, is never handed to lifecycle scripts.
 const envKey = (key, val) => {
-  return !/^[/@_]/.test(key) &&
+  return !/^[/@_]|:_/.test(key) &&
     (typeof envVal(val) === 'string') &&
       `npm_config_${key.replace(/-/g, '_').toLowerCase()}`
 }

@@ -277,3 +277,37 @@ t.test('does not export persistent allow-scripts config', t => {
   )
   t.end()
 })
+
+t.test('does not export private fields of keys that are not valid nerf-darts', t => {
+  const { definitions, defaults } = mockDefinitions(t)
+  const userConf = Object.create(defaults)
+  // a valid nerf-dart starts with //, these are common mistakes
+  userConf['registry.example.com/:_authToken'] = 'a-token'
+  userConf['https://registry.example.com/:_authToken'] = 'a-token'
+  userConf['registry.example.com:_auth'] = 'some-auth'
+  userConf['registry.example.com/:_password'] = 'a-password'
+  userConf.tag = 'next'
+  const envConf = Object.create(userConf)
+  const cliConf = Object.create(envConf)
+  const env = {}
+  const config = {
+    list: [cliConf, envConf],
+    env,
+    defaults,
+    definitions,
+    execPath,
+    globalPrefix,
+    localPrefix,
+    npmPath,
+    npmBin,
+  }
+
+  setEnvs(config)
+  t.strictSame(
+    Object.keys(env).filter(k => /:_/.test(k)),
+    [],
+    'private fields are not exported to lifecycle scripts'
+  )
+  t.equal(env.npm_config_tag, 'next', 'other config is still exported')
+  t.end()
+})
