@@ -5769,3 +5769,55 @@ t.test('unresolvable optional dep drops its optional peer dependent instead of E
   t.ok(tree.children.get('react').inert, 'failed react is inert')
   t.ok(tree.children.get('react-dom').inert, 'react-dom is inert with its missing peer')
 })
+
+t.test('installing a parent package preserves the project root with a self-link', async t => {
+  for (const withOptionalPeer of [false, true]) {
+    await t.test(withOptionalPeer ? 'with an optional peer' : 'without peers', async t => {
+      const host = { name: 'host', version: '1.0.0' }
+      const plugin = {
+        name: 'plugin',
+        version: '1.0.0',
+        peerDependencies: { host: '^1.0.0', extra: '^1.0.0' },
+        peerDependenciesMeta: { extra: { optional: true } },
+      }
+      const root = t.testdir({
+        'package.json': JSON.stringify(host),
+        child: {
+          'package.json': JSON.stringify({
+            name: 'child',
+            version: '1.0.0',
+            devDependencies: {
+              child: 'file:.',
+              host: '1.0.0',
+              ...(withOptionalPeer ? { plugin: '1.0.0' } : {}),
+            },
+          }),
+          node_modules: {
+            child: t.fixture('symlink', '..'),
+            host: { 'package.json': JSON.stringify(host) },
+            ...(withOptionalPeer ? { plugin: { 'package.json': JSON.stringify(plugin) } } : {}),
+          },
+        },
+      })
+      const path = join(root, 'child')
+      const tree = await newArb(path, {
+        save: false,
+        packageLock: false,
+        offline: true,
+        audit: false,
+      }).buildIdealTree({ add: [root] })
+
+      t.equal(tree.inventory.get(''), tree, 'inventory retains the project root')
+      t.equal(tree.children.get('child')?.target, tree, 'self-link retains its target')
+      t.ok(tree.children.get('host')?.isLink, 'the parent package is linked')
+      t.equal(tree.children.get('host')?.target?.path, resolve(root), 'link targets the parent')
+      t.ok(tree.edgesOut.get('host').valid, 'the host dependency is valid')
+      if (withOptionalPeer) {
+        const edges = tree.children.get('plugin').edgesOut
+        t.ok(edges.get('host').valid, 'the required peer is valid')
+        t.ok(edges.get('extra').valid, 'the absent optional peer is valid')
+        t.notOk(edges.get('extra').to, 'the optional peer was not installed')
+      }
+    })
+  }
+})
