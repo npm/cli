@@ -107,6 +107,7 @@ const exec = async (opts) => {
     packages: [...packages] = [],
     path = '.',
     runPath = '.',
+    runPackagePath = path,
     scriptShell = isWindows ? process.env.ComSpec || 'cmd' : 'sh',
     ...flatOptions
   } = opts
@@ -126,7 +127,7 @@ const exec = async (opts) => {
     call,
     flatOptions,
     locationMsg,
-    path,
+    path: runPackagePath,
     binPaths,
     runPath,
     scriptShell,

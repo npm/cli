@@ -168,6 +168,82 @@ t.test('runs in workspace path', async t => {
   t.ok(exists.isFile(), 'bin ran, creating file inside workspace')
 })
 
+t.test('exec uses the package metadata for the selected workspace', async t => {
+  const probe = `require('node:fs').writeFileSync('exec-env.json', JSON.stringify({
+    cwd: process.cwd(),
+    name: process.env.npm_package_name,
+    version: process.env.npm_package_version,
+    json: process.env.npm_package_json,
+  }))`
+  const rootPkg = { name: 'root-package', version: '1.2.3' }
+  const aPkg = { name: 'workspace-a', version: '0.4.5' }
+  const bPkg = { name: 'workspace-b', version: '6.7.8' }
+  const fixture = {
+    'package.json': JSON.stringify({ ...rootPkg, workspaces: ['workspace-a', 'workspace-b'] }),
+    'probe.js': probe,
+    'workspace-a': {
+      'package.json': JSON.stringify(aPkg),
+      'probe.js': probe,
+    },
+    'workspace-b': {
+      'package.json': JSON.stringify(bPkg),
+      'probe.js': probe,
+    },
+    nested: { 'probe.js': probe },
+  }
+
+  const check = async (t, dir, pkg) => {
+    const result = JSON.parse(await fs.readFile(path.join(dir, 'exec-env.json'), 'utf8'))
+    t.equal(result.name, pkg.name, 'package name')
+    t.equal(result.version, pkg.version, 'package version')
+    t.equal(await fs.realpath(result.cwd), await fs.realpath(dir), 'execution directory')
+    t.equal(path.basename(result.json), 'package.json', 'package JSON filename')
+    t.equal(await fs.realpath(path.dirname(result.json)), await fs.realpath(dir), 'package JSON directory')
+  }
+
+  await t.test('one workspace', async t => {
+    const { npm, prefix } = await loadMockNpm(t, {
+      config: { call: 'node probe.js', workspace: ['workspace-a'], offline: true, yes: false },
+      prefixDir: fixture,
+    })
+    await npm.exec('exec', [])
+    await check(t, path.join(prefix, 'workspace-a'), aPkg)
+    await t.rejects(fs.stat(path.join(prefix, 'exec-env.json')), { code: 'ENOENT' }, 'root not executed')
+  })
+
+  await t.test('all workspaces and root', async t => {
+    const { npm, prefix } = await loadMockNpm(t, {
+      config: { call: 'node probe.js', workspaces: true, 'include-workspace-root': true, offline: true, yes: false },
+      prefixDir: fixture,
+    })
+    await npm.exec('exec', [])
+    await check(t, prefix, rootPkg)
+    await check(t, path.join(prefix, 'workspace-a'), aPkg)
+    await check(t, path.join(prefix, 'workspace-b'), bPkg)
+  })
+
+  await t.test('nested directory outside a workspace retains project metadata', async t => {
+    const { npm, prefix } = await loadMockNpm(t, {
+      config: { call: 'node probe.js', offline: true, yes: false },
+      chdir: ({ prefix: root }) => path.join(root, 'nested'),
+      prefixDir: fixture,
+    })
+    await npm.exec('exec', [])
+    await check(t, path.join(prefix, 'nested'), rootPkg)
+  })
+
+  await t.test('explicit prefix outside a workspace retains project metadata', async t => {
+    const { npm, other } = await loadMockNpm(t, {
+      config: ({ prefix }) => ({ call: 'node probe.js', prefix, offline: true, yes: false }),
+      chdir: ({ other: cwd }) => cwd,
+      prefixDir: fixture,
+      otherDirs: { 'probe.js': probe },
+    })
+    await npm.exec('exec', [])
+    await check(t, other, rootPkg)
+  })
+})
+
 t.test('finds workspace bin first', async t => {
   const { npm } = await loadMockNpm(t, {
     config: {
