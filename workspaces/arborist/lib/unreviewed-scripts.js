@@ -1,4 +1,4 @@
-const isScriptAllowed = require('./script-allowed.js')
+const { isScriptAllowed, trustedDisplay } = require('./script-allowed.js')
 const getInstallScripts = require('./install-scripts.js')
 
 // Shared allowScripts walk used by both the npm CLI
@@ -83,13 +83,17 @@ const collectUnreviewedScripts = async ({
 // from a list of `{ node, scripts }` entries. `remediation` is the
 // caller-specific guidance appended after the package list (npm install vs
 // npm exec have different remediation commands).
+//
+// Each package is labeled with its trusted display identity, never with
+// `node.package.name` / `node.package.version`: those come from the tarball's
+// own package.json, so a package would otherwise choose the name under which
+// its blocked scripts are reported to the person deciding what to approve.
 const strictAllowScriptsError = (unreviewed, { remediation } = {}) => {
   const lines = unreviewed.map(({ node, scripts }) => {
     const events = Object.entries(scripts)
       .map(([event, body]) => `${event}: ${body}`)
       .join('; ')
-    const name = node.package?.name || node.name
-    const version = node.package?.version || ''
+    const { name, version } = trustedDisplay(node)
     const label = version ? `${name}@${version}` : name
     return `  ${label} (${events})`
   }).join('\n')
