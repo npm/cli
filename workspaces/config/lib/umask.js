@@ -4,6 +4,9 @@ const parse = val => {
   // instead of figuring out what is happening under the hood in nopt
   // istanbul ignore else
   if (typeof val === 'string') {
+    if (val === '0') {
+      return 0
+    }
     if (/^0o?[0-7]+$/.test(val)) {
       return parseInt(val.replace(/^0o?/, ''), 8)
     } else if (/^[1-9][0-9]*$/.test(val)) {
