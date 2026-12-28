@@ -1370,9 +1370,10 @@ This is a one-time fix-up, please be patient...
     })
 
     // also need to set up any targets from any link deps, so that
-    // they are properly reflected in the virtual environment
+    // they are properly reflected in the virtual environment. A self-link
+    // already has its target represented by the virtual root itself.
     for (const child of node.children.values()) {
-      if (child.isLink) {
+      if (child.isLink && child.target !== node) {
         new Node({
           path: child.realpath,
           sourceReference: child.target,
