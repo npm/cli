@@ -1,6 +1,8 @@
 const { resolve } = require('node:path')
 const t = require('tap')
 const pacote = require('pacote')
+const tar = require('tar')
+const formatDiff = require('../lib/format-diff.js')
 const untar = require('../lib/untar.js')
 
 t.test('untar simple package', async t => {
@@ -162,6 +164,79 @@ t.test('filter files by exact filename', async t => {
     [...refs.entries()].map(([k, v]) => `${k}: ${!!v.content}`).join('\n'),
     'should return no filenames'
   )
+})
+
+t.test('match literal paths at file and directory boundaries', async t => {
+  const entries = {
+    'index.esm.js': '',
+    'index.esm.js.map': '',
+    '[id].js': '',
+    '!bang.js': '',
+    '#hash.js': '',
+    env: '',
+    '.env': '',
+    lib: { 'index.js': '' },
+    'library.js': '',
+  }
+  const cwd = t.testdir(entries)
+  const item = await tar.c({ cwd, prefix: 'package' }, Object.keys(entries)).concat()
+  const match = async (...diffFiles) => {
+    const { files } = await untar({ item, prefix: 'a/' }, { diffFiles })
+    return [...files].sort()
+  }
+
+  t.same(await match('index.esm.js'), ['index.esm.js'])
+  t.same(await match('index.esm.js*'), ['index.esm.js', 'index.esm.js.map'])
+  t.same(await match('index.esm.js/'), [])
+  t.same(await match('lib'), ['lib/index.js'])
+  t.same(await match('./lib/'), ['lib/index.js'])
+  t.same(await match('.\\lib\\'), ['lib/index.js'])
+  t.same(await match('library.js'), ['library.js'])
+  t.same(await match('package'), [])
+  t.same(await match('package/lib'), [])
+  t.same(await match('.'), await match())
+  t.same(await match('./'), await match())
+
+  t.same(await match('.env'), ['.env'])
+  t.same(await match('env'), ['env'])
+  t.same(await match('.env*'), ['.env'])
+  t.same(await match('[id].js'), ['[id].js'])
+  t.same(await match('!*.js'), ['!bang.js'])
+  t.same(await match('#*.js'), ['#hash.js'])
+  t.same(await match('{,lib}/index*.js'), ['index.esm.js', 'lib/index.js'])
+
+  const root = ['!bang.js', '#hash.js', '[id].js', 'index.esm.js', 'library.js']
+  t.same(await match('.//*.js'), root)
+  t.same(await match('*.js'), [...root, 'lib/index.js'].sort())
+  t.same(await match('./*.js'), [...root, 'lib/index.js'].sort())
+})
+
+t.test('filter the same package paths under different tarball prefixes', async t => {
+  const entries = {
+    'index.js': 'root',
+    lib: { 'index.js': 'lib' },
+    package: { lib: { 'index.js': 'nested' } },
+  }
+  const cwd = t.testdir(entries)
+  const pack = prefix => tar.c({ cwd, prefix }, Object.keys(entries)).concat()
+  const items = [
+    { item: await pack('package'), prefix: 'a/' },
+    { item: await pack('lib'), prefix: 'b/' },
+  ]
+  const versions = { a: '1.0.0', b: '2.0.0' }
+
+  for (const [filter, path] of [
+    ['lib', 'lib/index.js'],
+    ['lib/index.js', 'lib/index.js'],
+    ['lib/*.js', 'lib/index.js'],
+    ['*/index.js', 'lib/index.js'],
+    ['package', 'package/lib/index.js'],
+    ['package/lib', 'package/lib/index.js'],
+  ]) {
+    const { files, refs } = await untar(items, { diffFiles: [filter] })
+    t.same([...refs.keys()], [`a/${path}`, `b/${path}`], filter)
+    t.equal(await formatDiff({ files, refs, versions }), '', filter)
+  }
 })
 
 t.test('match files by simple folder name', async t => {
