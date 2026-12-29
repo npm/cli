@@ -3,6 +3,7 @@ const PackageJson = require('@npmcli/package-json')
 const npa = require('npm-package-arg')
 const packageContents = require('@npmcli/installed-package-contents')
 const pacote = require('pacote')
+const binLinks = require('bin-links')
 const promiseAllRejectLate = require('promise-all-reject-late')
 const runScript = require('@npmcli/run-script')
 const { callLimit: promiseCallLimit } = require('promise-call-limit')
@@ -1404,6 +1405,7 @@ module.exports = cls => class Reifier extends cls {
     // run in tip->root order, so as to be more likely to build a node's
     // deps before attempting to build it itself
     const nodes = []
+    const binNodes = new Map()
     dfwalk({
       tree: this.diff,
       leave: diff => {
@@ -1416,6 +1418,8 @@ module.exports = cls => class Reifier extends cls {
       filter: diff => diff.action === 'ADD' || diff.action === 'CHANGE',
     })
 
+    const unchanged = []
+
     // pick up link nodes from the unchanged list as we want to run their
     // scripts in every install despite of having a diff status change
     for (const node of this.diff.unchanged) {
@@ -1427,10 +1431,28 @@ module.exports = cls => class Reifier extends cls {
       const linkedFromRoot = (node.parent === tree && !node.inert) || node.target.fsTop === tree
       if (node.isLink && linkedFromRoot) {
         nodes.push(node)
+      } else if (!node.globalTop) {
+        unchanged.push(node)
       }
     }
 
-    return this.rebuild({ nodes, handleOptionalFailure: true }).then(timeEnd)
+    // Retiring a package also retires any bins shared with unchanged packages.
+    // Restore only those commands, without rerunning scripts or changing the
+    // owners of any other bins, including those of the nodes being rebuilt.
+    const claimed = new Set(nodes.flatMap(node => node.binPaths))
+    for (const node of unchanged) {
+      const bin = Object.fromEntries(Object.entries(node.package.bin || {})
+        .filter(([name, target]) => binLinks.getPaths({
+          path: node.path,
+          pkg: { bin: { [name]: target } },
+          top: node.isTop,
+        }).some(path => this.#retiredPaths[path] && !claimed.has(path))))
+      if (Object.keys(bin).length) {
+        binNodes.set(node, { ...node.package, bin })
+      }
+    }
+
+    return this.rebuild({ nodes, binNodes, handleOptionalFailure: true }).then(timeEnd)
   }
 
   // the tree is pretty much built now, so it's cleanup time.
