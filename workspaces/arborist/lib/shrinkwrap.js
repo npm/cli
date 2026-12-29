@@ -947,6 +947,9 @@ class Shrinkwrap {
         this.tree.target,
         this.path,
         this.resolveOptions)
+      if (!root.version) {
+        delete this.data.version
+      }
       // record the canonical packageExtensions hash on the root entry so npm ci can detect stale extension state
       if (this.packageExtensionsHash) {
         root.packageExtensionsHash = this.packageExtensionsHash

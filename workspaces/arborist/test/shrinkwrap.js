@@ -164,12 +164,19 @@ t.test('loading in empty dir gets empty lockfile', async t => {
   root.optional = false
   root.extraneous = false
   sw.add(root)
-  t.strictSame(sw.commit(), {
+  const initial = sw.commit()
+  t.strictSame(initial, {
     name: 'empty',
     lockfileVersion: 3,
     requires: true,
     packages: {},
   })
+
+  root.package.version = '1.0.0'
+  t.equal(sw.commit().version, '1.0.0')
+
+  delete root.package.version
+  t.strictSame(sw.commit(), initial, 'removing the root version restores the original lockfile')
 })
 
 t.test('look up from locks and such', async t => {
