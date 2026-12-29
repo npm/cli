@@ -30,6 +30,7 @@ const fromPath = require('../from-path.js')
 const calcDepFlags = require('../calc-dep-flags.js')
 const { isReleaseAgeExcluded, trustedSpecName } = require('../release-age-exclude.js')
 const { resolvePatchedDependencies } = require('../patched-dependencies.js')
+const { areScriptsAllowed } = require('../script-allowed.js')
 const PackageExtensions = require('../package-extensions.js')
 const NpmExtension = require('../npm-extension.js')
 const { hasExtensionFile } = require('../npm-extension.js')
@@ -1055,6 +1056,10 @@ This is a one-time fix-up, please be patient...
           // Override only when isRegistryResolvedTarball proves the effective URL is registry-mediated.
           // Do not let pacote replace the checked URL again.
           ...(isRegistry ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
+          // The git and directory fetchers run the package's own `prepare` while
+          // they produce its tarball, so a node whose scripts the allowScripts
+          // gate blocks must not be prepared just to read its bundle.
+          ignoreScripts: !areScriptsAllowed(node, this.options),
         })
 
         await new Arborist({ ...this.options, path })
