@@ -50,6 +50,12 @@ Similar to its `git diff` counterpart, this command will print diff patches of f
 
     In the example above we can compare the contents from the package installed from the git repo at `github.com/npm/libnpmdiff` with the contents of the `./local-path` that contains a valid package, such as a modified copy of the original.
 
+    Directory and Git operands are packed without running lifecycle scripts,
+    including `prepare`. Files generated only by those scripts are not created
+    for the comparison. When Git operands require dependency installation,
+    dependencies are installed in the temporary clone with scripts disabled,
+    preserving bundled dependency files.
+
 * `npm diff` (in a package directory, no arguments):
 
     If the package is published to the registry, `npm diff` will fetch the tarball version tagged as `latest` (this value can be configured using the `tag` option) and proceed to compare the contents of files present in that tarball, with the current files in your local file system.
