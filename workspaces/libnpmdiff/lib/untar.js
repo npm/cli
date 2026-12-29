@@ -1,37 +1,36 @@
 const tar = require('tar')
 const { minimatch } = require('minimatch')
 
-const normalizeMatch = str => str
-  .replace(/\\+/g, '/')
-  .replace(/^\.\/|^\./, '')
+const normalizeSlashes = str => str.replace(/\\+/g, '/')
+
+const matchesPath = (path, filter) =>
+  !filter || path === filter || path.startsWith(filter.endsWith('/') ? filter : `${filter}/`)
+
+const matches = (file, filter) => {
+  const pattern = filter.replace(/^\.(?:\/+|$)/, '')
+  if (matchesPath(file, pattern)) {
+    return true
+  }
+
+  if (filter.startsWith('*') || filter.startsWith('./*')) {
+    return minimatch(file, pattern, { matchBase: true })
+  }
+
+  // Anchor globs at the package root so {,lib}/ also matches the root.
+  return minimatch(`./${file}`, `./${pattern}`)
+}
 
 // files and refs are mutating params
-// filterFiles, item, prefix and opts are read-only options
+// filterFiles, item and prefix are read-only options
 const untar = ({ files, refs }, { filterFiles, item, prefix }) => {
   tar.list({
     filter: (path, entry) => {
-      const fileMatch = () =>
-        (!filterFiles.length ||
-          filterFiles.some(f => {
-            const pattern = normalizeMatch(f)
-            return minimatch(
-              normalizeMatch(path),
-              `{package/,}${pattern}`,
-              { matchBase: pattern.startsWith('*') }
-            )
-          }))
-
-      // expands usage of simple path filters, e.g: lib or src/
-      const folderMatch = () =>
-        filterFiles.some(f =>
-          normalizeMatch(path).startsWith(normalizeMatch(f)) ||
-          normalizeMatch(path).startsWith(`package/${normalizeMatch(f)}`))
-
+      const key = path.replace(/^[^/]+\/?/, '')
+      const file = normalizeSlashes(key)
       if (
         entry.type === 'File' &&
-        (fileMatch() || folderMatch())
+        (!filterFiles.length || filterFiles.some(f => matches(file, f)))
       ) {
-        const key = path.replace(/^[^/]+\/?/, '')
         files.add(key)
 
         // should skip reading file when using --name-only option
@@ -65,7 +64,7 @@ const readTarballs = async (tarballs, opts = {}) => {
   const refs = new Map()
   const arr = [].concat(tarballs)
 
-  const filterFiles = opts.diffFiles || []
+  const filterFiles = (opts.diffFiles || []).map(normalizeSlashes)
 
   for (const i of arr) {
     untar({
