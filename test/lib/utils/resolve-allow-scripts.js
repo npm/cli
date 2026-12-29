@@ -155,9 +155,11 @@ t.test('.npmrc setting is used when nothing higher is set', async t => {
 
 t.test('--allow-scripts CLI flag is accepted via skipProjectConfig (npm exec)', async t => {
   const mock = await mockNpm(t, {
+    homeDir: {
+      '.npmrc': 'allow-scripts = canvas',
+    },
     prefixDir: {
       'package.json': JSON.stringify({ name: 'p' }),
-      '.npmrc': 'allow-scripts = canvas',
     },
     config: { 'allow-scripts': 'sharp' },
   })
@@ -316,12 +318,14 @@ t.test('returns null when all package.json entries are dropped as invalid', asyn
 t.test('skipProjectConfig: ignores package.json even when present', async t => {
   // Per RFC line 299, exec/npx consults only user/global .npmrc.
   const { npm } = await mockNpm(t, {
+    homeDir: {
+      '.npmrc': 'allow-scripts = canvas',
+    },
     prefixDir: {
       'package.json': JSON.stringify({
         name: 'p',
         allowScripts: { sharp: true },
       }),
-      '.npmrc': 'allow-scripts = canvas',
     },
   })
   const resolveAllowScripts = loadResolver(t)
@@ -360,4 +364,31 @@ t.test('skipProjectConfig: returns null when only package.json is set', async t 
   const resolveAllowScripts = loadResolver(t)
   const result = await resolveAllowScripts(npm, { skipProjectConfig: true })
   t.strictSame(result, { policy: null, source: null })
+})
+t.test('skipProjectConfig: ignores project .npmrc even when present', async t => {
+  const { npm } = await mockNpm(t, {
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'p' }),
+      '.npmrc': 'allow-scripts = canvas',
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(npm, { skipProjectConfig: true })
+  t.strictSame(result, { policy: null, source: null })
+})
+
+t.test('skipProjectConfig: user .npmrc overrides project .npmrc', async t => {
+  const { npm } = await mockNpm(t, {
+    homeDir: {
+      '.npmrc': 'allow-scripts = sharp',
+    },
+    prefixDir: {
+      'package.json': JSON.stringify({ name: 'p' }),
+      '.npmrc': 'allow-scripts = canvas',
+    },
+  })
+  const resolveAllowScripts = loadResolver(t)
+  const result = await resolveAllowScripts(npm, { skipProjectConfig: true })
+  t.equal(result.source, '.npmrc')
+  t.strictSame(result.policy, { sharp: true })
 })
