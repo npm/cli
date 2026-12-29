@@ -125,7 +125,8 @@ Because `preinstall` runs before reify, scripts cannot rely on packages from `no
 
 #### [`npm diff`](/commands/npm-diff)
 
-* `prepare`
+No lifecycle scripts are run. Directory and Git operands skip preparation,
+so files generated only by `prepare` are not created for the comparison.
 
 #### [`npm install`](/commands/npm-install)
 

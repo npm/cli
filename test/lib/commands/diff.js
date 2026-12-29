@@ -1,5 +1,9 @@
 const t = require('tap')
 const { join, extname } = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { copyFile, readFile } = require('node:fs/promises')
+const spawn = require('@npmcli/promise-spawn')
+const tar = require('tar')
 const MockRegistry = require('@npmcli/mock-registry')
 const { load: loadMockNpm } = require('../../fixtures/mock-npm')
 
@@ -83,6 +87,103 @@ const mockDiff = async (t, {
   }
 
   return { npm, registry, ...res }
+}
+
+t.test('does not run lifecycle scripts while creating a diff', async t => {
+  let options
+  const { npm } = await mockDiff(t, {
+    prefixDir: {
+      'package.json': {
+        name: 'local-package',
+        version: '1.0.0',
+      },
+    },
+    config: { 'ignore-scripts': false },
+    mocks: {
+      libnpmdiff: async (_specs, opts) => {
+        options = opts
+        return ''
+      },
+    },
+  })
+
+  await npm.exec('diff', [])
+  t.equal(options.ignoreScripts, true)
+})
+
+t.test('does not prepare a directory operand', async t => {
+  const { npm, prefix, joinedOutput } = await mockDiff(t, {
+    prefixDir: {
+      'package.json': {
+        name: 'local-package',
+        version: '1.0.0',
+        scripts: { prepare: 'node prepare.js' },
+      },
+      'prepare.js': 'throw new Error("prepare must not run")',
+    },
+    tarballs: { 'local-package@1.0.0': {} },
+    config: { 'ignore-scripts': false },
+  })
+
+  await npm.exec('diff', [])
+  t.match(joinedOutput(), 'prepare.js')
+  t.equal(await readFile(join(prefix, 'prepare.js'), 'utf8'),
+    'throw new Error("prepare must not run")\n', 'directory contents are unchanged')
+})
+
+for (const script of ['prepare', 'build']) {
+  t.test(`Git operand with ${script} retains bundled dependencies without scripts`, async t => {
+    const dependency = {
+      'package.json': {
+        name: 'bundled',
+        version: '1.0.0',
+        scripts: { install: 'node fail.js' },
+      },
+      'index.js': 'module.exports = "bundled contents"',
+      'fail.js': 'throw new Error("dependency lifecycle must not run")',
+    }
+    const pkg = {
+      'package.json': {
+        name: 'git-package',
+        version: '1.0.0',
+        files: ['index.js'],
+        scripts: { [script]: 'node fail.js' },
+        dependencies: { bundled: 'file:bundled.tgz' },
+        bundleDependencies: ['bundled'],
+      },
+      'index.js': 'module.exports = "git contents"',
+      'fail.js': 'throw new Error("root lifecycle must not run")',
+    }
+    const { npm, prefix, other, joinedOutput } = await loadMockNpm(t, {
+      command: 'diff',
+      prefixDir: jsonifyTestdir(structuredClone({ ...pkg, node_modules: { bundled: dependency } })),
+      otherDirs: jsonifyTestdir(structuredClone({ repo: pkg, dependency })),
+      config: dirs => ({
+        'allow-git': 'all',
+        'ignore-scripts': false,
+        diff: [`git+${pathToFileURL(join(dirs.other, 'repo'))}`, `file:${dirs.prefix}`],
+      }),
+    })
+    const repo = join(other, 'repo')
+    await tar.c({
+      cwd: join(other, 'dependency'),
+      file: join(repo, 'bundled.tgz'),
+      prefix: 'package/',
+      gzip: true,
+    }, ['package.json', 'index.js', 'fail.js'])
+    await copyFile(join(repo, 'bundled.tgz'), join(prefix, 'bundled.tgz'))
+    await spawn('git', ['init'], { cwd: repo })
+    await spawn('git', ['add', '.'], { cwd: repo })
+    await spawn('git', [
+      '-c', 'user.name=npm tests', '-c', 'user.email=npm-tests@example.com',
+      '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture',
+    ], { cwd: repo })
+
+    await npm.exec('diff', [])
+    t.equal(joinedOutput().trim(), '', 'Git and installed copy contain the same files')
+    t.equal(await readFile(join(prefix, 'node_modules/bundled/index.js'), 'utf8'),
+      'module.exports = "bundled contents"\n', 'installed bundle is unchanged')
+  })
 }
 
 // a more specific helper to call diff against a local package and a registry package
