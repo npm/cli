@@ -164,7 +164,7 @@ libnpmfund	Programmatic API for npm fund	2020-12-08	1.0.2	npm,npmcli,libnpm,cli,
 @npmcli/map-workspaces	Retrieves a name:pathname Map for a given workspaces config	2020-09-30	1.0.1	npm,,bad map,npmcli,libnpm,cli,workspaces,map-workspaces
 libnpmversion	library to do the things that 'npm version' does	2020-11-04	1.0.7	
 @types/libnpmsearch	TypeScript definitions for libnpmsearch	2019-09-26	2.0.1	
-pkg-no-desc	2019-09-26	1.0.0	
+pkg-no-desc		2019-09-26	1.0.0	
 `
 
 exports[`test/lib/commands/search.js TAP search <name> > should have filtered expected search results 1`] = `
