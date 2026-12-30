@@ -68,6 +68,22 @@ t.test('search', t => {
     t.matchSnapshot(joinedOutput(), 'should have expected search results as parseable')
   })
 
+  t.test('--parseable keeps each result on one line with fixed columns', async t => {
+    const { npm, joinedOutput } = await loadMockNpm(t, { config: { parseable: true } })
+    const registry = new MockRegistry({ tap: t, registry: npm.config.get('registry') })
+    const pkg = libnpmsearchResultFixture[0]
+    registry.search({ results: [
+      { ...pkg, description: undefined, keywords: [] },
+      { ...pkg, name: 'libnpm-two', description: 'first\r\nsecond\tpart', keywords: ['a\nb'] },
+    ] })
+
+    await npm.exec('search', ['libnpm'])
+    t.same(joinedOutput().split('\n').map(line => line.split('\t')), [
+      ['libnpm', '', '2019-07-16', '3.0.1', ''],
+      ['libnpm-two', 'first second part', '2019-07-16', '3.0.1', 'a b'],
+    ])
+  })
+
   t.test('<name> --color', async t => {
     const { npm, joinedOutput } = await loadMockNpm(t, { config: { color: 'always' } })
     const registry = new MockRegistry({
