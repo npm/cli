@@ -20,7 +20,7 @@
 // But it can give us resolved, integrity, and version, which is useful
 // for Arborist.loadActual and for building the ideal tree.
 //
-// At the very least, when a yarn.lock file is present, we update it
+// At the very least, when a yarn v1 lockfile is present, we update it
 // along the way, and save it back in Shrinkwrap.save()
 //
 // NIHing this rather than using @yarnpkg/lockfile because that module
@@ -220,6 +220,11 @@ class YarnLock {
   }
 
   addEntryFromNode (node) {
+    // optional dep that failed to load, Shrinkwrap.commit() skips these too
+    if (node.inert && !node.package.version) {
+      return
+    }
+
     const specs = [...node.edgesIn]
       .map(e => `${node.name}@${e.spec}`)
       .sort(localeCompare)

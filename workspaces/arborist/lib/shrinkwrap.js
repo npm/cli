@@ -73,6 +73,9 @@ const swKeyOrder = [
 const yarnRegRe = /^https?:\/\/registry\.yarnpkg\.com\//
 const npmRegRe = /^https?:\/\/registry\.npmjs\.org\//
 
+// yarn 2+ lockfiles (yaml, or json in yarn 6) always have this key, v1 ones never do
+const yarnModernRe = /^ *"?__metadata"?:/m
+
 // sometimes resolved: is weird or broken, or something npa can't handle
 const specFromResolved = resolved => {
   try {
@@ -465,7 +468,8 @@ class Shrinkwrap {
       this.type = basename(this.filename)
       this.loadedFromDisk = Boolean(lock)
 
-      if (yarn) {
+      // we can only read and write yarn v1 lockfiles, so leave newer ones alone
+      if (yarn && !yarnModernRe.test(yarn)) {
         this.yarnLock = new YarnLock()
         // ignore invalid yarn data.  we'll likely clobber it later anyway.
         try {
@@ -1245,7 +1249,8 @@ class Shrinkwrap {
         }
         throw er
       }),
-      this.yarnLock && this.yarnLock.entries.size &&
+      // the hidden lockfile only has what is in node_modules, and is saved even if save=false (ie `npm ci`), so don't write yarn.lock with it
+      !this.hiddenLockfile && this.yarnLock && this.yarnLock.entries.size &&
         writeFile(this.path + '/yarn.lock', this.yarnLock.toString()),
     ])
   }
