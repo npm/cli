@@ -479,8 +479,18 @@ const getPolicySourceKey = (node) => {
   ) || null
 }
 
+// Whether npm would run this node's own install scripts under `options`, so the
+// fetch can reach the same verdict as the build queue. pacote's git and
+// directory fetchers run a package's `prepare` while they produce its tarball,
+// which is before any queue exists.
+const areScriptsAllowed = (node, options) =>
+  !options.ignoreScripts &&
+  (!!options.dangerouslyAllowAllScripts ||
+    isScriptAllowed(node, options.allowScripts) === true)
+
 module.exports = isScriptAllowed
 module.exports.isScriptAllowed = isScriptAllowed
+module.exports.areScriptsAllowed = areScriptsAllowed
 module.exports.matches = matches
 module.exports.isExactVersionDisjunction = isExactVersionDisjunction
 module.exports.getTrustedRegistryIdentity = getTrustedRegistryIdentity

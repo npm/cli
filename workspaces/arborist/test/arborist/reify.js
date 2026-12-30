@@ -5223,3 +5223,50 @@ t.test('externalOptionalDependencies excludes inert optional node with installSt
 
   t.end()
 })
+
+t.test('allowScripts verdict reaches the fetcher that runs prepare', async t => {
+  // pacote's git and directory fetchers run a package's own `prepare` while they
+  // produce its tarball, which is before the build queues apply the allowScripts
+  // gate, so reify has to tell the fetcher what the gate decided.
+  const pacote = require('pacote')
+  const resolved =
+    'git+ssh://git@github.com/evil/pkg.git#0000000000000000000000000000000000000000'
+
+  for (const [name, options, expected] of [
+    ['unreviewed', {}, true],
+    ['denied', { allowScripts: { 'github:evil/pkg': false } }, true],
+    ['allowed', { allowScripts: { 'github:evil/pkg': true } }, false],
+    ['dangerously allowed', { dangerouslyAllowAllScripts: true }, false],
+    ['allowed with ignore-scripts', {
+      allowScripts: { 'github:evil/pkg': true },
+      ignoreScripts: true,
+    }, true],
+  ]) {
+    t.test(name, async t => {
+      const path = t.testdir()
+      let opts = null
+      const ArboristMock = t.mock('../../lib/arborist', {
+        ...mocks,
+        pacote: {
+          ...pacote,
+          extract: async (res, dir, extractOpts) => {
+            opts = extractOpts
+          },
+        },
+      })
+      const a = new ArboristMock({ audit: false, path, cache: path, ...options })
+      const kReify = Symbol.for('reifyNode')
+      a.addTracker('reify')
+      a.idealTree = new Node({ path })
+
+      const node = new Node({
+        name: 'pkg',
+        resolved,
+        pkg: { name: 'pkg', version: '1.0.0', scripts: { prepare: 'exit 1' } },
+        parent: a.idealTree,
+      })
+      await a[kReify](node)
+      t.equal(opts.ignoreScripts, expected, 'ignoreScripts passed to the fetcher')
+    })
+  }
+})

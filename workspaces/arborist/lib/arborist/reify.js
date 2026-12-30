@@ -27,6 +27,7 @@ const onExit = require('../signal-handling.js')
 const optionalSet = require('../optional-set.js')
 const relpath = require('../relpath.js')
 const { applyPatchToDir, patchIntegrity } = require('../patch.js')
+const { areScriptsAllowed } = require('../script-allowed.js')
 const { readFile } = require('node:fs/promises')
 const retirePath = require('../retire-path.js')
 const treeCheck = require('../tree-check.js')
@@ -783,6 +784,11 @@ module.exports = cls => class Reifier extends cls {
         // Do not let pacote replace the checked URL again.
         ...(isRegistryResolvedTarball(node, this.options)
           ? { allowRemote: 'all', replaceRegistryHost: 'never' } : {}),
+        // pacote's git and directory fetchers run the package's own `prepare`
+        // while they produce its tarball, which happens before the build queues
+        // apply the allowScripts gate, so carry the same verdict into the fetch.
+        // Registry tarballs are unaffected: their fetchers run nothing.
+        ignoreScripts: !areScriptsAllowed(node, this.options),
       })
       // store nodes don't use Node class so node.package doesn't get updated
       if (node.isInStore) {
