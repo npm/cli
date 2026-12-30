@@ -413,8 +413,18 @@ const isRegistryNode = (node) => {
   // Registry tarballs live at `<host>/<pkg-name>/-/<pkg-name>-<version>.tgz`.
   // Require a path segment before `/-/` so an attacker can't lift a
   // registry-style allow entry to a hostile URL like
-  // `https://evil.com/-/trusted-1.0.0.tgz`.
-  return /^https?:\/\/[^/]+\/.+\/-\/[^/]+-\d/.test(node.resolved)
+  // `https://evil.com/-/trusted-1.0.0.tgz`. Parse with `URL` so query strings,
+  // fragments, and `..` dot-segments cannot spoof the path pattern.
+  let url
+  try {
+    url = new URL(node.resolved)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return false
+  }
+  return /^\/.+\/-\/[^/]+-\d/.test(url.pathname)
 }
 
 // Trusted display identity for human-facing output (the `npm install`

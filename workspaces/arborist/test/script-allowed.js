@@ -547,6 +547,18 @@ t.test('isRegistryNode — spoofed tarball URL is NOT treated as registry', asyn
   )
 })
 
+t.test('isRegistryNode — query, fragment, and dot-segments cannot spoof /-/ path', async t => {
+  for (const resolved of [
+    'https://evil.com/x?a=/-/trusted-1.0.0.tgz',
+    'https://evil.com/x#/-/trusted-1.0.0.tgz',
+    'https://evil.com/a/../-/trusted-1.0.0.tgz',
+  ]) {
+    const spoofed = node({ name: 'trusted', version: '1.0.0', resolved })
+    t.equal(isScriptAllowed(spoofed, { 'trusted@1.0.0': true }), null, resolved)
+    t.equal(isScriptAllowed(spoofed, { trusted: true }), null, resolved)
+  }
+})
+
 t.test('isRegistryNode — arborist isRegistryDependency overrides URL guessing', async t => {
   // A real arborist Node has isRegistryDependency. When false, the URL
   // pattern is ignored entirely.
