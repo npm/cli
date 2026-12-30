@@ -366,7 +366,12 @@ const matchGit = (node, parsed) => {
   if (!nodeCommittish) {
     return false
   }
-  return nodeCommittish.startsWith(keyCommittish)
+  const isFullHexSha = /^[a-f\d]{40}$|^[a-f\d]{64}$/i.test(nodeCommittish)
+  const isHexShaPrefix = /^[a-f\d]{7,64}$/i.test(keyCommittish)
+  if (isFullHexSha && isHexShaPrefix) {
+    return nodeCommittish.toLowerCase().startsWith(keyCommittish.toLowerCase())
+  }
+  return nodeCommittish === keyCommittish
 }
 
 const matchFileOrDir = (node, parsed) => {
