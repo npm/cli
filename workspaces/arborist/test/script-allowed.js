@@ -751,6 +751,39 @@ t.test('git committish: matching is one-directional (key is prefix of resolved S
     resolved: 'git+ssh://git@github.com/foo/bar.git#deadbeefcafebabe1234567890abcdef12345678',
   })
   t.equal(isScriptAllowed(fullNode, { 'github:foo/bar#deadbeef': true }), true)
+  t.equal(isScriptAllowed(fullNode, { 'github:foo/bar#DEADBEEF': true }), true)
+  // Trivial hex prefixes (< 7 chars) must not prefix-match full SHAs.
+  t.equal(isScriptAllowed(fullNode, { 'github:foo/bar#d': true }), null)
+  t.equal(isScriptAllowed(fullNode, { 'github:foo/bar#dead': true }), null)
+  // Non-SHA refs must match exactly, never by prefix (including hex-prefixed branch/tag names).
+  const refPrefixNode = node({
+    name: 'bar',
+    packageName: 'bar',
+    version: '1.0.0',
+    resolved: 'git+ssh://git@github.com/foo/bar.git#deadbeef-evil',
+  })
+  t.equal(isScriptAllowed(refPrefixNode, { 'github:foo/bar#deadbeef': true }), null)
+  const branchNode = node({
+    name: 'bar',
+    packageName: 'bar',
+    version: '1.0.0',
+    resolved: 'git+ssh://git@github.com/foo/bar.git#main-evil',
+  })
+  t.equal(isScriptAllowed(branchNode, { 'github:foo/bar#main': true }), null)
+  const tagNode = node({
+    name: 'bar',
+    packageName: 'bar',
+    version: '1.0.0',
+    resolved: 'git+ssh://git@github.com/foo/bar.git#v10.0.0',
+  })
+  t.equal(isScriptAllowed(tagNode, { 'github:foo/bar#v1': true }), null)
+  const exactTagNode = node({
+    name: 'bar',
+    packageName: 'bar',
+    version: '1.0.0',
+    resolved: 'git+ssh://git@github.com/foo/bar.git#v1.2.3',
+  })
+  t.equal(isScriptAllowed(exactTagNode, { 'github:foo/bar#v1.2.3': true }), true)
 })
 
 t.test('git policy key against a non-git node does not match', t => {
