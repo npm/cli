@@ -2469,6 +2469,57 @@ t.test('global-ignore-file follows an explicit override', async t => {
   )
 })
 
+t.test('computed config-file defaults respect source precedence', async t => {
+  const keys = ['globalconfig', 'global-ignore-file']
+  const sources = ['cli', 'env', 'project', 'user']
+  for (const [index, higher] of sources.entries()) {
+    for (const lower of sources.slice(index + 1)) {
+      await t.test(`${higher} takes precedence over ${lower}`, async t => {
+        const path = t.testdir({
+          home: { '.npmrc': '' },
+          project: {
+            'package.json': '{}',
+            '.npmrc': '',
+          },
+          ...Object.fromEntries(sources.map(source => [`${source}.rc`, `tag=${source}`])),
+        })
+        const values = source => keys.map(key => [key, resolve(path, `${source}.rc`)])
+        // npm resolves paths relative to process.cwd(), so write absolute paths.
+        const configFile = source => values(source).map(([key, value]) => `${key}=${value}`).join('\n')
+        fs.writeFileSync(resolve(path, 'home/.npmrc'), lower === 'user' ? configFile('user') : '')
+        fs.writeFileSync(resolve(path, 'project/.npmrc'),
+          [higher, lower].includes('project') ? configFile('project') : '')
+        const config = new Config({
+          npmPath: resolve(path, 'npm'),
+          env: {
+            HOME: resolve(path, 'home'),
+            ...([higher, lower].includes('env')
+              ? Object.fromEntries(values('env').map(([key, value]) => [`npm_config_${key}`, value]))
+              : {}),
+          },
+          argv: [process.execPath, __filename,
+            ...(higher === 'cli' ? values('cli').map(([key, value]) => `--${key}=${value}`) : [])],
+          cwd: resolve(path, 'project'),
+          definitions,
+          shorthands,
+          flatten,
+        })
+        await config.load()
+        t.equal(config.data.get('global').source, resolve(path, `${higher}.rc`))
+        t.equal(config.get('tag'), higher)
+        for (const key of keys) {
+          t.equal(config.find(key), higher)
+          t.equal(config.get(key), resolve(path, `${higher}.rc`))
+          t.equal(config.get(key, lower), resolve(path, `${lower}.rc`))
+          config.delete(key, higher)
+          t.equal(config.find(key), lower)
+          t.equal(config.get(key), resolve(path, `${lower}.rc`))
+        }
+      })
+    }
+  }
+})
+
 t.test('setEnvs: false skips exporting config to env on load', async t => {
   const path = t.testdir()
   const load = async (opts) => {
