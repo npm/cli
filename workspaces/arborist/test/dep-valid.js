@@ -206,6 +206,53 @@ t.test('installLinks does not make workspace nodes invalid', t => {
   t.end()
 })
 
+t.test('installLinks validates non-link resolved path for directory deps', t => {
+  const rootPath = resolve('/some/root')
+  const requestor = {
+    errors: [],
+    installLinks: true,
+    edgesOut: new Map(),
+    root: { realpath: rootPath },
+  }
+  const req = normalizePaths(npa.resolve('kid', 'file:../local/kid-v2', rootPath))
+
+  t.ok(depValid({
+    isLink: false,
+    isWorkspace: false,
+    name: 'kid',
+    resolved: `file:${resolve('/some/local/kid-v2')}`,
+  }, req, null, requestor), 'matching absolute file resolved path is valid')
+
+  t.ok(depValid({
+    isLink: false,
+    isWorkspace: false,
+    name: 'kid',
+    resolved: 'file:../local/kid-v2',
+  }, req, null, requestor), 'matching relative file resolved path is valid')
+
+  t.notOk(depValid({
+    isLink: false,
+    isWorkspace: false,
+    name: 'kid',
+    resolved: `file:${resolve('/some/local/kid-v5')}`,
+  }, req, null, requestor), 'different file resolved path is invalid')
+
+  t.notOk(depValid({
+    isLink: false,
+    isWorkspace: false,
+    name: 'kid',
+    resolved: 'https://registry.npmjs.org/kid/-/kid-5.0.0.tgz',
+  }, req, null, requestor), 'registry resolved URL is invalid for local directory dep')
+
+  t.ok(depValid({
+    isLink: false,
+    isWorkspace: false,
+    name: 'kid',
+  }, req, null, requestor), 'non-link without resolved metadata stays valid')
+
+  t.end()
+})
+
 t.test('sha-1 and sha-256', t => {
   t.ok(depValid({
     name: 'foo',

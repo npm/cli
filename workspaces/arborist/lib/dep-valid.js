@@ -6,7 +6,7 @@
 
 const semver = require('semver')
 const npa = require('npm-package-arg')
-const { relative } = require('node:path')
+const { relative, resolve } = require('node:path')
 const fromPath = require('./from-path.js')
 
 // A named ref (tag or branch) resolves to a commit hash, so look up the
@@ -146,7 +146,17 @@ const linkValid = (child, requested, requestor) => {
   // if we're installing links and the node is a link, then it's invalid because we want
   // a real node to be there.  Except for workspaces. They are always links.
   if (requestor.installLinks && !child.isWorkspace) {
-    return !isLink
+    if (isLink) {
+      return false
+    }
+    if (child.resolved) {
+      return child.resolved.startsWith('file:') &&
+        relative(
+          resolve(requestor.root.realpath, child.resolved.slice(5)),
+          requested.fetchSpec
+        ) === ''
+    }
+    return true
   }
 
   // directory must be a link to the specified folder

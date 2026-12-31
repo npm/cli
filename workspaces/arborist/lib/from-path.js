@@ -19,9 +19,14 @@ const fromPath = (node, edge) => {
   }
 
   if (node.resolved) {
-    const spec = npa(node.resolved)
+    const spec = node.root?.realpath
+      ? npa.resolve(node.name, node.resolved, node.root.realpath)
+      : npa(node.resolved)
     if (spec?.type === 'file') {
       return dirname(spec.fetchSpec)
+    }
+    if (node.installLinks && !node.isLink && spec?.type === 'directory') {
+      return spec.fetchSpec
     }
   }
   return node.realpath
