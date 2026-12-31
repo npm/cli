@@ -126,6 +126,8 @@ class AuditReport extends Map {
     // which also have the affected nodes, and also create entries
     // for all the metavulns that we find from dependents.
     const advisories = new Set(await Promise.all(promises))
+    // [vuln, spec] for every dependent that is not a top node
+    const transitive = []
     const seen = new Set()
     for (const advisory of advisories) {
       const { name, range } = advisory
@@ -176,7 +178,11 @@ class AuditReport extends Map {
                 vuln.fixBlockedByReleaseAge = this.#fixBlockedByReleaseAge(vuln, spec)
               }
             } else {
-            // calculate a metavuln, if necessary
+              // audit fix skips bundled nodes, so the window does not matter
+              if (!node.inBundle) {
+                transitive.push([vuln, spec])
+              }
+              // calculate a metavuln, if necessary
               const calc = this.calculator.calculate(dep.packageName, advisory)
               // eslint-disable-next-line promise/always-return
               p.push(calc.then(meta => {
@@ -222,6 +228,14 @@ class AuditReport extends Map {
         if (advisory.type === 'metavuln') {
           vuln.addVia(this.get(advisory.dependency))
         }
+      }
+    }
+
+    // The window can hold back a fix for a transitive dependency as well.
+    // Checked here, because the vulnerable ranges are complete only now.
+    for (const [vuln, spec] of transitive) {
+      if (!vuln.testSpec(spec)) {
+        vuln.fixBlockedByReleaseAge ||= this.#fixBlockedByReleaseAge(vuln, spec)
       }
     }
 
