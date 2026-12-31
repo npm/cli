@@ -1556,7 +1556,7 @@ This is a one-time fix-up, please be patient...
     if (isTransitiveFileDep && edge) {
       // For transitive file deps, resolve relative to the parent's original source location
       const parentOriginalPath = parent.resolved.slice(5) // Remove 'file:' prefix
-      const relativePath = edge.rawSpec.slice(5) // Remove 'file:' prefix
+      const relativePath = edge.rawSpec.startsWith('file:') ? edge.rawSpec.slice(5) : edge.rawSpec
       const absolutePath = resolve(parentOriginalPath, relativePath)
       spec = npa.resolve(name, `file:${absolutePath}`)
     }

@@ -4868,6 +4868,73 @@ t.test('installLinks behavior with project-internal file dependencies', async t 
     t.ok(edgeToA.valid, 'the edge from b to a should be valid')
     t.equal(edgeToA.to, packageA, 'the edge from b should point to package a')
   })
+
+  t.test('installLinks=true keeps distinct absolute local path versions', async t => {
+    for (const useFilePrefix of [false, true]) {
+      await t.test(`useFilePrefix=${useFilePrefix}`, async t => {
+        const testRoot = t.testdir({
+          'local-repo': {
+            'is-plain-object@2': {
+              'package.json': JSON.stringify({ name: 'is-plain-object', version: '2.0.4' }),
+            },
+            'is-plain-object@5': {
+              'package.json': JSON.stringify({ name: 'is-plain-object', version: '5.0.0' }),
+            },
+            'each-props': {
+              'package.json': JSON.stringify({ name: 'each-props', version: '1.3.2' }),
+            },
+            'copy-props': {
+              'package.json': JSON.stringify({ name: 'copy-props', version: '2.0.5' }),
+            },
+          },
+          project: {
+            'package.json': JSON.stringify({ name: 'project', version: '1.0.0' }),
+          },
+        })
+
+        const fs = require('node:fs')
+        const fmt = p => (useFilePrefix ? `file:${p}` : p)
+        const repoDir = join(testRoot, 'local-repo')
+        const ipo2Dir = join(repoDir, 'is-plain-object@2')
+        const ipo5Dir = join(repoDir, 'is-plain-object@5')
+        const eachDir = join(repoDir, 'each-props')
+        const copyDir = join(repoDir, 'copy-props')
+        const projectDir = join(testRoot, 'project')
+
+        fs.writeFileSync(join(eachDir, 'package.json'), JSON.stringify({
+          name: 'each-props',
+          version: '1.3.2',
+          dependencies: { 'is-plain-object': fmt(ipo2Dir) },
+        }))
+        fs.writeFileSync(join(copyDir, 'package.json'), JSON.stringify({
+          name: 'copy-props',
+          version: '2.0.5',
+          dependencies: {
+            'each-props': fmt(eachDir),
+            'is-plain-object': fmt(ipo5Dir),
+          },
+        }))
+        fs.writeFileSync(join(projectDir, 'package.json'), JSON.stringify({
+          name: 'project',
+          version: '1.0.0',
+          dependencies: { 'copy-props': fmt(copyDir) },
+        }))
+
+        createRegistry(t, false)
+        const arb = newArb(projectDir, { installLinks: true })
+        const tree = await arb.buildIdealTree()
+
+        const topIpo = tree.children.get('is-plain-object')
+        const eachNode = tree.children.get('each-props')
+        const nestedIpo = eachNode.children.get('is-plain-object')
+
+        t.equal(topIpo.version, '5.0.0', 'top-level is-plain-object should be 5.0.0')
+        t.ok(nestedIpo, 'each-props should nest is-plain-object@2.0.4 instead of deduping to 5.0.0')
+        t.equal(nestedIpo.version, '2.0.4', 'nested is-plain-object should be 2.0.4')
+        t.ok(eachNode.edgesOut.get('is-plain-object').valid, 'each-props edge should be valid')
+      })
+    }
+  })
 })
 
 t.test('re-queue already-seen nodes when placed dep invalidates peerOptional (save=true, #8726)', async t => {

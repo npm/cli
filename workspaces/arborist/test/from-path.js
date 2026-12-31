@@ -48,3 +48,36 @@ t.equal(fromPath({
     value: 'foo@2',
   },
 }), '/some/root', 'uses sourceReferences root realpath for overridden edges')
+
+t.equal(fromPath({
+  name: 'local-dir',
+  installLinks: true,
+  isLink: false,
+  realpath: '/some/root/node_modules/local-dir',
+  resolved: 'file:../local-dir',
+  root: {
+    realpath: '/some/root',
+  },
+}), '/some/local-dir', 'uses resolved source path for copied installLinks dir dep')
+
+t.equal(fromPath({
+  name: 'local-link',
+  installLinks: true,
+  isLink: true,
+  realpath: '/some/link-target',
+  resolved: 'file:../local-dir',
+  root: {
+    realpath: '/some/root',
+  },
+}), '/some/link-target', 'uses realpath for symlinked installLinks dir dep')
+
+t.equal(fromPath({
+  name: 'local-tgz',
+  installLinks: true,
+  isLink: false,
+  realpath: '/some/root/node_modules/local-tgz',
+  resolved: 'file:../tarballs/pkg.tgz',
+  root: {
+    realpath: '/some/root',
+  },
+}), '/some/tarballs', 'uses dirname of resolved tarball relative to root')
