@@ -13,6 +13,8 @@ description: Generate a Software Bill of Materials (SBOM)
 The `npm sbom` command generates a Software Bill of Materials (SBOM) listing the dependencies for the current project.
 SBOMs can be generated in either [SPDX](https://spdx.dev/) or [CycloneDX](https://cyclonedx.org/) format.
 
+Credentials embedded in dependency URLs, such as `https://user:password@example.com/pkg.tgz`, are left out of the generated SBOM.
+
 ### Example CycloneDX SBOM
 
 ```json
