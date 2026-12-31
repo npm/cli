@@ -314,7 +314,7 @@ class Config {
     Object.defineProperty(data, 'globalconfig', {
       get: () => resolve(this.#get('prefix'), 'etc/npmrc'),
       set (value) {
-        Object.defineProperty(data, 'globalconfig', {
+        Object.defineProperty(this, 'globalconfig', {
           value,
           configurable: true,
           writable: true,
@@ -332,7 +332,7 @@ class Config {
     Object.defineProperty(data, 'global-ignore-file', {
       get: () => resolve(this.#get('prefix'), 'etc/npmignore'),
       set (value) {
-        Object.defineProperty(data, 'global-ignore-file', {
+        Object.defineProperty(this, 'global-ignore-file', {
           value,
           configurable: true,
           writable: true,
