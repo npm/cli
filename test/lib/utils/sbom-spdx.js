@@ -234,6 +234,22 @@ t.test('git url with special chars is encoded into the vcs_url qualifier', t => 
   t.end()
 })
 
+t.test('credentials in urls are left out', t => {
+  const node = {
+    ...root,
+    resolved: 'git+https://user:hunter2@example.com/foo/bar.git#1234',
+    package: { ...rootPkg, homepage: 'https://user:hunter2@example.com/foo' },
+  }
+  const res = spdxOutput({ npm, nodes: [node] })
+  const [pkg] = res.packages
+  t.notMatch(JSON.stringify(res), /hunter2/)
+  t.equal(pkg.downloadLocation, 'git+https://example.com/foo/bar.git#1234')
+  t.equal(pkg.homepage, 'https://example.com/foo')
+  t.equal(pkg.externalRefs[0].referenceLocator,
+    'pkg:npm/root@1.0.0?vcs_url=git%2Bhttps%3A%2F%2Fexample.com%2Ffoo%2Fbar.git%231234')
+  t.end()
+})
+
 t.test('single node - linked', t => {
   const node = { ...root, isLink: true, target: { edgesOut: [] } }
   const res = spdxOutput({ npm, nodes: [node] })
