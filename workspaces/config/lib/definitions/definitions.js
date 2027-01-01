@@ -344,6 +344,10 @@ const definitions = {
       installed.  If there are no versions available for the current set of
       dependencies, the command will error.
 
+      This filter relies on the publish times in the registry's \`time\`
+      metadata. Versions without a publish time are not filtered and can
+      still be installed.
+
       If the requested version is a \`dist-tag\` and the given tag does not
       pass the \`--before\` filter, the most recent version less than or equal
       to that tag will be used. For example, \`foo@latest\` might install
@@ -1552,6 +1556,10 @@ const definitions = {
        available more than the given number of days ago will be installed.  If
        there are no versions available for the current set of dependencies, the
        command will error.
+
+       This filter relies on the publish times in the registry's \`time\`
+       metadata. Versions without a publish time are not filtered and can
+       still be installed.
 
        This flag is a complement to \`before\`, which accepts an exact date
        instead of a relative number of days. The two may coexist (e.g.
