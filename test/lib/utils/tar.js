@@ -91,6 +91,45 @@ t.test('should log tarball contents of a scoped package', async (t) => {
   t.matchSnapshot(printLogs(tarballContents))
 })
 
+t.test('should count files in bundled dependencies', async (t) => {
+  t.plan(6)
+  const tarballContents = {
+    name: 'pkg',
+    version: '1.0.0',
+    files: [
+      { path: 'package.json', size: 1 },
+      { path: 'node_modules/bundle-dep/package.json', size: 1 },
+      { path: 'node_modules/bundle-dep/index.js', size: 1 },
+      { path: 'node_modules/@scope/bundle-dep/package.json', size: 1 },
+    ],
+    bundled: ['bundle-dep', '@scope/bundle-dep'],
+    entryCount: 4,
+    size: 4,
+    unpackedSize: 4,
+    integrity: 'sha512-xxx',
+  }
+  const expectedJson = JSON.stringify({ pkg: tarballContents })
+  const logs = printLogs(tarballContents)
+
+  t.match(logs, 'bundled deps: 2')
+  t.match(logs, 'bundled files: 3')
+  t.match(logs, 'own files: 1')
+  t.match(logs, 'total files: 4')
+  t.notMatch(logs, 'node_modules/')
+
+  const { logTar } = tmock(t, '{LIB}/utils/tar.js', {
+    'proc-log': {
+      META: require('proc-log').META,
+      output: {
+        buffer: value => {
+          t.equal(JSON.stringify(value), expectedJson, 'JSON retains bundled files')
+        },
+      },
+    },
+  })
+  logTar(tarballContents, { json: true, key: 'pkg', redact: false })
+})
+
 t.test('should log tarball contents with unicode', async (t) => {
   const { logTar } = mockTar({
     notice: (str) => {
