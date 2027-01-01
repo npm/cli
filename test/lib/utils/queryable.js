@@ -921,6 +921,30 @@ t.test('delete values', async t => {
   )
 })
 
+t.test('delete below a missing key or a literal value', async t => {
+  const data = () => ({
+    exports: './index.js',
+    empty: '',
+    nil: null,
+    list: [{ a: 1 }, 'b'],
+  })
+  const keys = [
+    'exports.require',
+    'empty.foo',
+    'nil.foo',
+    'missing.foo',
+    'missing.foo.bar',
+    'missing[0]',
+    'list[1].foo',
+    'list[2].foo',
+  ]
+  for (const key of keys) {
+    const q = new Queryable(data())
+    q.delete(key)
+    t.strictSame(q.toJSON(), data(), `should not change anything when deleting ${key}`)
+  }
+})
+
 t.test('logger', async t => {
   const q = new Queryable({})
   q.set('foo.bar[0].baz', 'baz')

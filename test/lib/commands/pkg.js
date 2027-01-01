@@ -500,6 +500,25 @@ t.test('delete', t => {
       'should delete nested fields from package.json'
     )
   })
+
+  t.test('delete nested field that does not exist', async t => {
+    const pkg = {
+      name: 'foo',
+      version: '1.0.0',
+      exports: './index.js',
+    }
+    const { npm } = await loadMockNpm(t, {
+      prefixDir: {
+        'package.json': JSON.stringify(pkg),
+      },
+    })
+    await npm.exec('pkg', ['delete', 'exports.require', 'scripts.test'])
+    t.strictSame(
+      readPackageJson(npm.prefix),
+      pkg,
+      'should leave package.json values unchanged'
+    )
+  })
   t.end()
 })
 
