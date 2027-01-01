@@ -36,9 +36,9 @@ integrity: {integrity}
 
 bundled deps: 1
 
-bundled files: 0
+bundled files: 1
 
-own files: 5
+own files: 4
 
 total files: 5
 
@@ -76,9 +76,9 @@ integrity: {integrity}
 
 bundled deps: 1
 
-bundled files: 0
+bundled files: 1
 
-own files: 5
+own files: 4
 
 total files: 5
 
