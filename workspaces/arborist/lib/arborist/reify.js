@@ -1,5 +1,6 @@
 // mixin implementing the reify method
 const PackageJson = require('@npmcli/package-json')
+const binLinks = require('bin-links')
 const npa = require('npm-package-arg')
 const packageContents = require('@npmcli/installed-package-contents')
 const pacote = require('pacote')
@@ -45,6 +46,7 @@ const _build = Symbol.for('build')
 // shared by rebuild mixin
 const _trashList = Symbol.for('trashList')
 const _bundledPayloadPaths = Symbol.for('bundledPayloadPaths')
+const _createdBins = Symbol.for('createdBins')
 const _handleOptionalFailure = Symbol.for('handleOptionalFailure')
 const _loadTrees = Symbol.for('loadTrees')
 // defined by rebuild mixin
@@ -98,6 +100,7 @@ module.exports = cls => class Reifier extends cls {
 
     this[_trashList] = new Set()
     this[_bundledPayloadPaths] = new Set()
+    this[_createdBins] = new Set()
   }
 
   // public method
@@ -316,6 +319,7 @@ module.exports = cls => class Reifier extends cls {
   async #reifyPackages () {
     this.#createdLinks.clear()
     this[_bundledPayloadPaths].clear()
+    this[_createdBins].clear()
     // we don't submit the audit report or write to disk on dry runs
     if (this.options.dryRun) {
       return
@@ -655,7 +659,8 @@ module.exports = cls => class Reifier extends cls {
     const timeEnd = time.start('reify:rollback:createSparse')
     // cut the roots of the sparse tree that were created, not the leaves
     const roots = this.#sparseTreeRoots
-    // also delete the moves that we retired, so that we can move them back
+    // also delete the moves that we retired, so that we can move them back,
+    // and the bins that were not there before
     const failures = []
     if (er?.code === 'ESTRICTALLOWSCRIPTS') {
       for (const path of [...this.#createdLinks].sort((a, b) => b.length - a.length)) {
@@ -664,11 +669,13 @@ module.exports = cls => class Reifier extends cls {
     }
     // On Windows mkdir can return a \\?\ path for a directory that is also
     // listed without it, so compare normalized forms to remove each only once.
-    const targets = new Map([...roots, ...Object.keys(this.#retiredPaths)]
+    const targets = new Map([...roots, ...Object.keys(this.#retiredPaths), ...this[_createdBins]]
       .map(path => [toNamespacedPath(resolve(path)), path]))
     const unlinks = [...targets.values()]
       .map(path => rm(path, { recursive: true, force: true }).catch(er => failures.push([path, er])))
     await promiseAllRejectLate(unlinks)
+    // bin-links skips every path it has seen, so let a retry in this process link the bins again
+    binLinks.resetSeen()
     if (failures.length) {
       log.warn('cleanup', 'Failed to remove some directories', failures)
     }

@@ -1158,6 +1158,74 @@ t.test('rollbacks', { buffered: false }, t => {
   t.end()
 })
 
+t.test('rollback removes only the bins that the failed install created', async t => {
+  const pkg = (name, version, bins, scripts) => ({
+    'package.json': JSON.stringify({
+      name,
+      version,
+      bin: Object.fromEntries(bins.map(bin => [bin, 'cli.js'])),
+      scripts,
+    }),
+    'cli.js': `#!/usr/bin/env node\nconsole.log('${name} ${version}')\n`,
+  })
+  const setup = (t, global) => {
+    const path = t.testdir({
+      prefix: { lib: {} },
+      tool1: pkg('tool', '1.0.0', ['tool']),
+      tool2: pkg('tool', '2.0.0', ['tool', 'tool-new', 'shared'], { postinstall: 'exit 1' }),
+      other: pkg('other', '1.0.0', ['shared']),
+    })
+    const lib = resolve(path, 'prefix/lib')
+    const bin = !global ? resolve(lib, 'node_modules/.bin')
+      : process.platform === 'win32' ? lib
+      : resolve(path, 'prefix/bin')
+    const installed = resolve(lib, 'node_modules/tool/package.json')
+    createRegistry(t, false)
+    return {
+      install: (...names) => reify(lib, {
+        add: names.map(name => `file:${resolve(path, name)}`),
+        global,
+        installLinks: true,
+        dangerouslyAllowAllScripts: true,
+      }),
+      bins: () => fs.existsSync(bin)
+        ? fs.readdirSync(bin).filter(name => /^(tool|shared)/.test(name)).sort() : [],
+      version: () => JSON.parse(fs.readFileSync(installed, 'utf8')).version,
+      installed,
+    }
+  }
+
+  for (const global of [true, false]) {
+    await t.test(global ? 'global upgrade' : 'local upgrade', async t => {
+      const { install, bins, version } = setup(t, global)
+      await install('tool1')
+      const before = bins()
+      t.ok(before.includes('tool'), 'bin of the old version is linked')
+      await t.rejects(install('tool2'), { code: 1, event: 'postinstall' })
+      t.equal(version(), '1.0.0', 'old version is back')
+      t.strictSame(bins(), before, 'only the bins of the old version are left')
+    })
+  }
+
+  await t.test('global first install, then a retry', async t => {
+    const { install, bins, installed } = setup(t, true)
+    await t.rejects(install('tool2'), { code: 1, event: 'postinstall' })
+    t.notOk(fs.existsSync(installed), 'package is gone')
+    t.strictSame(bins(), [], 'no bins are left')
+    await install('tool1')
+    t.ok(bins().includes('tool'), 'retry in the same process links the bin')
+  })
+
+  await t.test('keeps a bin that another package had linked', async t => {
+    const { install, bins } = setup(t, false)
+    await install('tool1', 'other')
+    const before = bins()
+    t.ok(before.includes('shared'), 'bin of the other package is linked')
+    await t.rejects(install('tool2'), { code: 1, event: 'postinstall' })
+    t.strictSame(bins(), before)
+  })
+})
+
 t.test('saving the ideal tree', t => {
   const kSaveIdealTree = Symbol.for('saveIdealTree')
   t.test('save=false', async t => {
