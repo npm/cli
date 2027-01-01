@@ -246,6 +246,68 @@ t.test('min-release-age blocks when no version is old enough at all', async t =>
     'flagged as blocked when nothing is installable within the window')
 })
 
+t.test('min-release-age blocks a fix for a transitive dependency', async t => {
+  // mkdirp 1.0.3 was published in 2020-01, 0.5.3 in 2020-03 and 0.5.5 in 2020-04
+  const cases = {
+    'fix is too new': { blocked: '0.5.5' },
+    'fix is old enough': { before: '2021-01-01' },
+    'package is excluded': { minReleaseAgeExclude: ['mkdirp'] },
+    'several advisories': { ranges: ['<0.5.3', '<0.5.5'], before: '2020-03-20', blocked: '0.5.5' },
+    'no fix in range': { ranges: ['<0.5.5', '<0.6.0'] },
+    'only the top node has an older fix in range': {
+      root: { dependencies: { parent: '1.0.0', mkdirp: '>=0.5.0' } },
+      before: '2020-02-01',
+      blocked: '0.5.5',
+    },
+    'bundled by the root': { root: { bundleDependencies: ['parent'] } },
+  }
+
+  for (const [name, {
+    ranges = ['<0.5.5'],
+    before = '2020-01-01',
+    minReleaseAgeExclude,
+    root,
+    blocked,
+  }] of Object.entries(cases)) {
+    await t.test(name, async t => {
+      const registry = createRegistry(t)
+      registry.audit({
+        results: {
+          mkdirp: ranges.map((range, i) => ({
+            id: i + 1,
+            url: `https://example.com/${i}`,
+            title: 'x',
+            severity: 'high',
+            vulnerable_versions: range,
+          })),
+        },
+      })
+      registry.mocks({ dir: join(__dirname, 'fixtures') })
+
+      const path = t.testdir({
+        'package.json': JSON.stringify({ name: 'root', dependencies: { parent: '1.0.0' }, ...root }),
+        node_modules: {
+          parent: {
+            'package.json': JSON.stringify({
+              name: 'parent',
+              version: '1.0.0',
+              dependencies: { mkdirp: '^0.5.0' },
+            }),
+          },
+          mkdirp: { 'package.json': JSON.stringify({ name: 'mkdirp', version: '0.5.1' }) },
+        },
+      })
+      const arb = newArb(path, {
+        before: new Date(before),
+        minReleaseAgeExclude,
+        cache: join(path, 'cache'),
+      })
+      const report = await AuditReport.load(await arb.loadActual(), arb.options)
+      t.equal(report.get('mkdirp').fixBlockedByReleaseAge?.version, blocked)
+    })
+  }
+})
+
 t.test('audit returns an error', async t => {
   const path = resolve(fixtures, 'audit-nyc-mkdirp')
   const registry = createRegistry(t)

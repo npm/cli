@@ -750,7 +750,7 @@ module.exports = cls => class IdealTreeBuilder extends cls {
         const cutoff = new Date(before).toISOString().slice(0, 10)
         log.warn('audit', `A fix for ${vuln.name} is available (${vuln.name}@${version}) ` +
           `but was published after the configured release-age cutoff (${cutoff}), so ` +
-          `${vuln.name} was left at a vulnerable version.\n` +
+          'it was not installed.\n' +
           `To install it, add "${vuln.name}" to min-release-age-exclude, or relax ` +
           'min-release-age or before.')
       }
