@@ -12,6 +12,7 @@ const { log, time } = require('proc-log')
 const { existsSync, realpathSync } = require('node:fs')
 const { lstat, mkdir, readdir, readlink, rm, symlink } = require('node:fs/promises')
 const { moveFile } = require('@npmcli/fs')
+const checkBin = require('bin-links/lib/check-bin.js')
 const { subset, intersects } = require('semver')
 const { walkUp } = require('walk-up-path')
 
@@ -77,6 +78,24 @@ const strictRollbackError = (failures, cause) => Object.assign(new global.Aggreg
   ...failures.map(failure => `  ${failure.message}: ${failure.cause.message}`),
   'Fix these errors, then run the install again to repair node_modules.',
 ].join('\n'), { cause }), { code: 'EREIFYROLLBACK' })
+
+// Only retire missing bin paths or links into the package during a global
+// install. Other files stay in place so _checkBins can reject a conflict if
+// the new version declares the same command.
+const getRetirableBinPaths = async (node) => {
+  const paths = await Promise.all(node.binPaths.map(async path => {
+    try {
+      await checkBin({ bin: path, path: node.path, top: true, global: true, force: false })
+      return path
+    } catch (er) {
+      if (er.code === 'EEXIST') {
+        return null
+      }
+      throw er
+    }
+  }))
+  return paths.filter(Boolean)
+}
 
 module.exports = cls => class Reifier extends cls {
   #bundleMissing = new Set() // child nodes we'd EXPECT to be included in a bundle, but aren't
@@ -532,8 +551,8 @@ module.exports = cls => class Reifier extends cls {
   // removed later on in the process.  optionally, also mark them
   // as a retired paths, so that we move them out of the way and
   // replace them when rolling back on failure.
-  [_addNodeToTrashList] (node, retire = false) {
-    const paths = [node.path, ...node.binPaths]
+  [_addNodeToTrashList] (node, retire = false, binPaths = node.binPaths) {
+    const paths = [node.path, ...binPaths]
     const moves = this.#retiredPaths
     log.silly('reify', 'mark', retire ? 'retired' : 'deleted', paths)
     for (const path of paths) {
@@ -549,13 +568,16 @@ module.exports = cls => class Reifier extends cls {
 
   // move aside the shallowest nodes in the tree that have to be
   // changed or removed, so that we can rollback if necessary.
-  [_retireShallowNodes] () {
+  async [_retireShallowNodes] () {
     const timeEnd = time.start('reify:retireShallow')
     const moves = this.#retiredPaths = {}
     for (const diff of this.diff.children) {
       if (diff.action === 'CHANGE' || diff.action === 'REMOVE') {
         // we'll have to clean these up at the end, so add them to the list
-        this[_addNodeToTrashList](diff.actual, true)
+        const binPaths = !this.options.force && diff.actual.globalTop
+          ? await getRetirableBinPaths(diff.actual)
+          : diff.actual.binPaths
+        this[_addNodeToTrashList](diff.actual, true, binPaths)
       }
     }
     log.silly('reify', 'moves', moves)

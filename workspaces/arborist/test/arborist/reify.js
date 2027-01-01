@@ -1586,6 +1586,28 @@ t.test('reify from old package-lock with bins', async t => {
   }
 })
 
+t.test('unexpected bin ownership errors are propagated', async t => {
+  const MockedArborist = t.mock('../..', {
+    'bin-links/lib/check-bin.js': async () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' })
+    },
+  })
+  const path = t.testdir()
+  const arb = new MockedArborist({ path, global: true })
+  arb.diff = {
+    children: [{
+      action: 'CHANGE',
+      actual: {
+        path: resolve(path, 'node_modules/pkg'),
+        binPaths: [resolve(path, 'bin/pkg')],
+        globalTop: true,
+      },
+    }],
+  }
+
+  await t.rejects(arb[Symbol.for('retireShallowNodes')](), { code: 'EACCES' })
+})
+
 t.test('fail early if bins will conflict', async t => {
   const path = t.testdir({
     lib: {
