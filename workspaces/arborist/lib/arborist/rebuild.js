@@ -11,6 +11,7 @@ const { depth: dfwalk } = require('treeverse')
 const { isNodeGypPackage, defaultGypInstallScript } = require('@npmcli/node-gyp')
 const { promiseRetry } = require('@gar/promise-retry')
 const { log, time } = require('proc-log')
+const { lstat } = require('node:fs/promises')
 const { resolve, delimiter, dirname } = require('node:path')
 const { isScriptAllowed, trustedDisplay, getPolicySourceKey } = require('../script-allowed.js')
 const { strictAllowScriptsError } = require('../unreviewed-scripts.js')
@@ -24,6 +25,7 @@ const _checkBins = Symbol.for('checkBins')
 const _handleOptionalFailure = Symbol.for('handleOptionalFailure')
 const _trashList = Symbol.for('trashList')
 const _bundledPayloadPaths = Symbol.for('bundledPayloadPaths')
+const _createdBins = Symbol.for('createdBins')
 
 module.exports = cls => class Builder extends cls {
   #doHandleOptionalFailure
@@ -486,6 +488,11 @@ module.exports = cls => class Builder extends cls {
     }
 
     const timeEnd = time.start('build:link')
+    // only reify can roll back, and it is the only one to handle optional failures
+    if (this.#doHandleOptionalFailure) {
+      await this.#recordNewBins(queue)
+    }
+
     const promises = []
     // sort the queue by node path, so that the module-local collision
     // detector in bin-links will always resolve the same way.
@@ -498,6 +505,23 @@ module.exports = cls => class Builder extends cls {
     timeEnd()
   }
 
+  // A bin that does not exist yet is ours to remove if reify has to roll back.
+  // This runs before any bin is linked, because bin-links settles collisions by call order.
+  async #recordNewBins (nodes) {
+    const paths = nodes.flatMap(node => binLinks.getPaths(this.#binLinksOptions(node)))
+    await promiseAllRejectLate(paths.map(path =>
+      lstat(path).catch(er => er.code === 'ENOENT' && this[_createdBins].add(path))))
+  }
+
+  #binLinksOptions (node) {
+    return {
+      pkg: node.package,
+      path: node.path,
+      top: !!(node.isTop || node.globalTop),
+      global: !!node.globalTop,
+    }
+  }
+
   async #createBinLinks (node) {
     if (this[_trashList].has(node.path)) {
       return
@@ -507,11 +531,8 @@ module.exports = cls => class Builder extends cls {
 
     // On Windows, antivirus/indexer can transiently lock files, causing EPERM/EACCES/EBUSY on the rename inside write-file-atomic (used by bin-links/fix-bin.js), so, retry with backoff.
     const p = promiseRetry((retry) => binLinks({
-      pkg: node.package,
-      path: node.path,
-      top: !!(node.isTop || node.globalTop),
+      ...this.#binLinksOptions(node),
       force: this.options.force,
-      global: !!node.globalTop,
     }).catch(/* istanbul ignore next - Windows-only transient antivirus locks */ err => {
       if (process.platform === 'win32' &&
           (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
