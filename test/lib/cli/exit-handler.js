@@ -327,6 +327,57 @@ t.test('json output includes authUrl and doneUrl for webauth EOTP errors', async
   })
 })
 
+t.test('unknown command', async (t) => {
+  const suggestion = '\n\nDid you mean this?\n  npm publish # Publish a package'
+  const help = 'To see a list of supported npm commands, run:\n  npm help'
+
+  t.test('without json', async (t) => {
+    const { exitHandler, outputs, logs } = await mockExitHandler(t, {
+      command: 'pubish',
+    })
+
+    await exitHandler()
+
+    t.equal(process.exitCode, 1)
+    t.equal(outputs.join('\n'), `Unknown command: "pubish"\n${suggestion}\n${help}`)
+    t.strictSame(logs.error, [])
+  })
+
+  for (const [command, summary] of [
+    ['foo', 'Unknown command: "foo"'],
+    ['pubish', `Unknown command: "pubish"${suggestion}`],
+  ]) {
+    t.test(`with json: ${command}`, async (t) => {
+      const { exitHandler, outputs, logs } = await mockExitHandler(t, {
+        config: { json: true },
+        command,
+      })
+
+      await exitHandler()
+
+      t.equal(process.exitCode, 1)
+      t.equal(outputs.length, 1, 'only json is written to stdout')
+      t.strictSame(JSON.parse(outputs[0]), {
+        error: { code: 'EUNKNOWNCOMMAND', summary, detail: help },
+      })
+      t.match(logs.error, [`Unknown command: "${command}"`, help], 'message is on stderr')
+    })
+  }
+
+  t.test('with json: redacts secrets', async (t) => {
+    const { exitHandler, outputs, logs } = await mockExitHandler(t, {
+      config: { json: true },
+      command: `npm_${'a'.repeat(36)}`,
+    })
+
+    await exitHandler()
+
+    const summary = 'Unknown command: "npm_***"'
+    t.equal(JSON.parse(outputs[0]).error.summary, summary)
+    t.match(logs.error, [summary, help])
+  })
+})
+
 t.test('output buffer without json', async (t) => {
   const { exitHandler, outputs, logs } = await mockExitHandler(t, {
     error: err('Error: EBADTHING Something happened'),
