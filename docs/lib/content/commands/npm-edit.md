@@ -1,3 +1,79 @@
+const mineflayer = require('mineflayer')
+const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
+
+const bot = mineflayer.createBot({
+  host: 'localhost',
+  port: 25565,
+  username: 'GizemAvcisi',
+  auth: 'offline'
+})
+bot.loadPlugin(pathfinder)
+
+let mod = 'takip' // takip | arastir | dur
+
+const sec = a => a[Math.floor(Math.random() * a.length)]
+let sonMesaj = 0
+function konus (liste, zorla = false) {
+  if (!zorla && Date.now() - sonMesaj < 8000) return
+  sonMesaj = Date.now()
+  bot.chat(sec(liste))
+}
+
+bot.once('spawn', () => {
+  bot.pathfinder.setMovements(new Movements(bot))
+  konus(['Arkadaşlar, bu dünyada tuhaf bir şeyler var...'], true)
+  setInterval(dusun, 2000)
+})
+
+function dusun () {
+  if (!bot.entity) return
+
+  // Yakında canavar varsa kaç
+  const canavar = bot.nearestEntity(e =>
+    e.type === 'hostile' && e.position.distanceTo(bot.entity.position) < 8)
+  if (canavar && mod !== 'dur') {
+    konus(['KAÇ KAÇ KAÇ!', 'O da neydi öyle?!'])
+    bot.pathfinder.setGoal(new goals.GoalInvert(new goals.GoalFollow(canavar, 16)), true)
+    return
+  }
+
+  if (mod === 'takip') {
+    const oyuncu = bot.nearestEntity(e => e.type === 'player')
+    if (oyuncu) bot.pathfinder.setGoal(new goals.GoalFollow(oyuncu, 3), true)
+  }
+
+  if (mod === 'arastir') {
+    // Şüpheli bloklar ara
+    const ipucu = bot.findBlock({
+      matching: b => /sign|chest|spawner|torch/.test(b.name),
+      maxDistance: 24
+    })
+    if (ipucu) konus([`Durun! Şurada bir ${ipucu.name} var. Bunu kim koydu?`])
+
+    if (!bot.pathfinder.isMoving()) {
+      const p = bot.entity.position
+      const x = p.x + Math.random() * 40 - 20
+      const z = p.z + Math.random() * 40 - 20
+      bot.pathfinder.setGoal(new goals.GoalNearXZ(x, z, 2))
+      konus(['Şu tarafa bakalım.', 'İçimde kötü bir his var...', 'Sessiz olun, bir ses duydum.'])
+    }
+  }
+
+  if (!bot.time.isDay) konus(['Gece oldu, işte şimdi dikkatli olmalıyız.'])
+}
+
+bot.on('chat', (kim, mesaj) => {
+  if (kim === bot.username) return
+  const komut = { gel: 'takip', 'araştır': 'arastir', dur: 'dur' }[mesaj.trim().toLowerCase()]
+  if (!komut) return
+  mod = komut
+  bot.pathfinder.setGoal(null)
+  konus(['Tamamdır!', 'Anlaşıldı.'], true)
+})
+
+bot.on('death', () => konus(['Beni yakaladı... Geri döneceğim!'], true))
+bot.on('kicked', console.log)
+bot.on('error', console.log)
 ---
 title: npm-edit
 section: 1
