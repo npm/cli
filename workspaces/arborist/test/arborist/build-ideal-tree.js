@@ -5251,6 +5251,51 @@ t.test('does not fetch packuments for peerOptional deps that will not be install
   t.ok(edge.valid, 'missing peerOptional edge is valid')
 })
 
+t.test('deduping a workspace dependency preserves its optional peer', async t => {
+  const registry = createRegistry(t)
+  const host = {
+    version: '2.0.0',
+    peerDependencies: { plugin: '1' },
+    peerDependenciesMeta: { plugin: { optional: true } },
+  }
+  const manifest = registry.manifest({ name: 'host', packuments: [host] })
+  await registry.package({ manifest })
+
+  // Updating the root host to match the workspace can leave its plugin behind.
+  const root = { name: 'root', workspaces: ['app', 'other'], dependencies: { host: '1' } }
+  const app = { name: 'app', devDependencies: { host: '2', plugin: '1' } }
+  const other = { name: 'other', devDependencies: { host: '2' } }
+  const path = t.testdir({
+    'package.json': JSON.stringify(root),
+    app: { 'package.json': JSON.stringify(app) },
+    other: { 'package.json': JSON.stringify(other) },
+    'package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': root,
+        app,
+        other,
+        'node_modules/app': { resolved: 'app', link: true },
+        'node_modules/other': { resolved: 'other', link: true },
+        'node_modules/host': { version: '1.0.0' },
+        'app/node_modules/host': host,
+        'app/node_modules/plugin': { version: '1.0.0', peerDependencies: { host: '2' } },
+        'other/node_modules/host': host,
+      },
+    }),
+  })
+
+  const tree = await buildIdeal(path, { add: ['host@2'] })
+  const workspace = tree.inventory.get('app')
+  const workspaceHost = workspace.edgesOut.get('host').to
+  const plugin = workspace.edgesOut.get('plugin').to
+  t.equal(tree.children.get('host').version, '2.0.0', 'updated the root host')
+  t.ok(plugin, 'kept the explicitly installed plugin')
+  t.equal(workspaceHost.edgesOut.get('plugin').to, plugin, 'workspace host can resolve its plugin')
+  t.equal(tree.inventory.get('other').edgesOut.get('host').to, tree.children.get('host'),
+    'deduped the host where the plugin was not requested')
+})
+
 t.test('resolves peerOptional deps installed by another dependent', async t => {
   const registry = createRegistry(t, false)
 
