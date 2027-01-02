@@ -1138,8 +1138,19 @@ class Node {
       return false
     }
 
-    // if it's the same thing, then always fine to remove
     if (other.matches(this)) {
+      // A matching copy higher up may not be able to resolve an optional
+      // peer that the workspace installed alongside this copy.
+      const parent = this.resolveParent
+      if (parent.isWorkspace) {
+        for (const edge of this.edgesOut.values()) {
+          if (edge.type === 'peerOptional' && edge.to && edge.valid &&
+              parent.edgesOut.get(edge.name)?.to === edge.to &&
+              !other.resolve(edge.name)) {
+            return false
+          }
+        }
+      }
       return true
     }
 
