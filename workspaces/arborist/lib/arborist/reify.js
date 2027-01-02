@@ -7,10 +7,10 @@ const promiseAllRejectLate = require('promise-all-reject-late')
 const runScript = require('@npmcli/run-script')
 const { callLimit: promiseCallLimit } = require('promise-call-limit')
 const { depth: dfwalk } = require('treeverse')
-const { dirname, resolve, relative, join, sep, toNamespacedPath } = require('node:path')
+const { basename, dirname, resolve, relative, join, sep, toNamespacedPath } = require('node:path')
 const { log, time } = require('proc-log')
 const { existsSync, realpathSync } = require('node:fs')
-const { lstat, mkdir, readdir, readlink, rm, symlink } = require('node:fs/promises')
+const { lstat, mkdir, readdir, readFile, readlink, rm, symlink } = require('node:fs/promises')
 const { moveFile } = require('@npmcli/fs')
 const checkBin = require('bin-links/lib/check-bin.js')
 const { subset, intersects } = require('semver')
@@ -28,7 +28,6 @@ const onExit = require('../signal-handling.js')
 const optionalSet = require('../optional-set.js')
 const relpath = require('../relpath.js')
 const { applyPatchToDir, patchIntegrity } = require('../patch.js')
-const { readFile } = require('node:fs/promises')
 const retirePath = require('../retire-path.js')
 const treeCheck = require('../tree-check.js')
 const Shrinkwrap = require('../shrinkwrap.js')
@@ -82,17 +81,100 @@ const strictRollbackError = (failures, cause) => Object.assign(new global.Aggreg
 // Only retire missing bin paths or links into the package during a global
 // install. Other files stay in place so _checkBins can reject a conflict if
 // the new version declares the same command.
+const isInsidePath = (target, parent) => {
+  const targetLower = target.toLowerCase()
+  const parentLower = parent.toLowerCase()
+  return targetLower === parentLower || targetLower.startsWith(parentLower + sep)
+}
+
+const isPackageLauncherCopy = async (target, node) => {
+  const st = await lstat(target).catch(er => {
+    if (er.code === 'ENOENT' || er.code === 'ENOTDIR') {
+      return null
+    }
+    throw er
+  })
+  if (!st) {
+    return true
+  }
+  if (!st.isFile()) {
+    return false
+  }
+  const { bin } = node.package || {}
+  if (!bin) {
+    return false
+  }
+  const targetData = await readFile(target)
+  const binFiles = typeof bin === 'string' ? [bin] : Object.values(bin)
+  for (const binFile of binFiles) {
+    if (typeof binFile !== 'string') {
+      continue
+    }
+    const candidate = resolve(dirname(resolve(node.path, binFile)), basename(target))
+    if (candidate === target) {
+      continue
+    }
+    const candidateData = await readFile(candidate).catch(er => {
+      if (er.code === 'ENOENT' || er.code === 'ENOTDIR' || er.code === 'EISDIR') {
+        return null
+      }
+      throw er
+    })
+    if (candidateData && candidateData.equals(targetData)) {
+      return true
+    }
+  }
+  return false
+}
+
+const isOwnedBinPath = async (target, node) => {
+  const seen = new Set()
+  let current = target
+  let first = true
+  while (!seen.has(current)) {
+    seen.add(current)
+    const st = await lstat(current).catch(er => {
+      if (er.code === 'ENOENT' || er.code === 'ENOTDIR') {
+        return null
+      }
+      throw er
+    })
+    if (!st) {
+      return first
+    }
+    if (!st.isSymbolicLink()) {
+      break
+    }
+    const link = await readlink(current).catch(er => {
+      if (er.code === 'ENOENT' || er.code === 'ENOTDIR') {
+        return null
+      }
+      throw er
+    })
+    if (!link) {
+      return false
+    }
+    const resolved = resolve(dirname(current), link)
+    if (isInsidePath(resolved, node.path)) {
+      return true
+    }
+    current = resolved
+    first = false
+  }
+  return process.platform === 'win32' && await isPackageLauncherCopy(target, node)
+}
+
 const getRetirableBinPaths = async (node) => {
   const paths = await Promise.all(node.binPaths.map(async path => {
     try {
       await checkBin({ bin: path, path: node.path, top: true, global: true, force: false })
       return path
     } catch (er) {
-      if (er.code === 'EEXIST') {
-        return null
+      if (er.code !== 'EEXIST') {
+        throw er
       }
-      throw er
     }
+    return await isOwnedBinPath(path, node) ? path : null
   }))
   return paths.filter(Boolean)
 }
