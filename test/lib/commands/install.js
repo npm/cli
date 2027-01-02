@@ -18,6 +18,7 @@ const {
 } = require('../../fixtures/mock-npm')
 const orphanFixture = require('../../fixtures/allow-scripts-orphan.js')
 const tmock = require('../../fixtures/tmock')
+const { resetSeen: resetSeenLinks } = require('bin-links')
 
 // tspawk calls preventUnmatched which assures that no scripts run if we don't mock any
 const spawk = tspawk(t)
@@ -540,6 +541,175 @@ t.test('exec commands', async t => {
       { code: 'EALLOWREMOTE' },
       'no explicit allow-remote config still blocks user-supplied tarball URLs'
     )
+  })
+})
+
+t.test('global upgrades preserve unowned bin files', async t => {
+  const setup = async (t, force = false, mockV2 = true, name = 'lab-tool') => {
+    const { npm, registry } = await loadMockNpm(t, {
+      config: {
+        audit: false,
+        global: true,
+        'ignore-scripts': true,
+        ...(force ? { force: true } : {}),
+      },
+      prefixDir: {
+        v1: {
+          'package.json': JSON.stringify({
+            name,
+            version: '1.0.0',
+            bin: { 'lab-tool': 'cli.js', 'lab-old': 'cli.js' },
+          }),
+          'cli.js': '#!/usr/bin/env node\nconsole.log("lab-tool 1.0.0")\n',
+        },
+        v2: {
+          'package.json': JSON.stringify({
+            name,
+            version: '2.0.0',
+            bin: { 'lab-tool': 'cli.js' },
+          }),
+          'cli.js': '#!/usr/bin/env node\nconsole.log("lab-tool 2.0.0")\n',
+        },
+      },
+    })
+    const manifest = registry.manifest({
+      name,
+      packuments: [
+        { version: '1.0.0', bin: { 'lab-tool': 'cli.js', 'lab-old': 'cli.js' } },
+        { version: '2.0.0', bin: { 'lab-tool': 'cli.js' } },
+      ],
+    })
+    const tarballs = {
+      '1.0.0': path.join(npm.localPrefix, 'v1'),
+    }
+    if (mockV2) {
+      tarballs['2.0.0'] = path.join(npm.localPrefix, 'v2')
+    }
+    await registry.package({ manifest, times: 2, tarballs })
+    const binPath = binName => path.join(npm.bin,
+      process.platform === 'win32' ? `${binName}.cmd` : binName)
+    const install = async (args) => {
+      try {
+        return await npm.exec('install', args)
+      } finally {
+        // Real installs run in separate processes and do not share this cache.
+        resetSeenLinks()
+      }
+    }
+    return { npm, binPath, install, name }
+  }
+
+  await t.test('keeps an unrelated file for a removed command', async t => {
+    const { npm, binPath, install } = await setup(t)
+    await install(['lab-tool@1.0.0'])
+    const oldBin = binPath('lab-old')
+    fs.rmSync(oldBin, { force: true })
+    fs.writeFileSync(oldBin, 'my own file')
+
+    await install(['lab-tool@2.0.0'])
+
+    t.equal(fs.readFileSync(oldBin, 'utf8'), 'my own file')
+    t.equal(JSON.parse(fs.readFileSync(
+      path.join(npm.dir, 'lab-tool', 'package.json'), 'utf8'
+    )).version, '2.0.0')
+  })
+
+  await t.test('replaces a command linked through another symlink', async t => {
+    if (process.platform === 'win32') {
+      return t.skip('symlinked global bins are not used on Windows')
+    }
+    const { npm, binPath, install, name } = await setup(t, false, true, 'lab-tool-chain')
+    await install([`${name}@1.0.0`])
+    const currentBin = binPath('lab-tool')
+    const cellarBin = path.join(npm.localPrefix, 'Cellar', 'node', 'bin', 'lab-tool')
+    fs.mkdirSync(path.dirname(cellarBin), { recursive: true })
+    fs.rmSync(currentBin, { force: true })
+    fs.symlinkSync(path.join(npm.dir, name, 'cli.js'), cellarBin)
+    fs.symlinkSync(path.relative(path.dirname(currentBin), cellarBin), currentBin)
+
+    await install([`${name}@2.0.0`])
+
+    t.equal(fs.realpathSync(currentBin), fs.realpathSync(
+      path.join(npm.dir, name, 'cli.js')
+    ), 'command points at the new package')
+    t.equal(JSON.parse(fs.readFileSync(
+      path.join(npm.dir, name, 'package.json'), 'utf8'
+    )).version, '2.0.0')
+  })
+
+  await t.test('rejects clobbering a command linked to another package through symlinks', async t => {
+    if (process.platform === 'win32') {
+      return t.skip('symlinked global bins are not used on Windows')
+    }
+    const { npm, binPath, install, name } = await setup(t, false, false, 'lab-tool-other-chain')
+    await install([`${name}@1.0.0`])
+    const currentBin = binPath('lab-tool')
+    const otherTarget = path.join(npm.localPrefix, 'other-package-cli.js')
+    const otherLink = path.join(npm.localPrefix, 'other-bin')
+    fs.writeFileSync(otherTarget, 'other package')
+    fs.symlinkSync(otherTarget, otherLink)
+    fs.rmSync(currentBin, { force: true })
+    fs.symlinkSync(otherLink, currentBin)
+
+    await t.rejects(install([`${name}@2.0.0`]), { code: 'EEXIST' })
+
+    t.equal(fs.readlinkSync(currentBin), otherLink, 'command still points elsewhere')
+    t.equal(JSON.parse(fs.readFileSync(
+      path.join(npm.dir, name, 'package.json'), 'utf8'
+    )).version, '1.0.0')
+  })
+
+  await t.test('replaces Node installer launcher copies on Windows', async t => {
+    if (process.platform !== 'win32') {
+      return t.skip('Node installer launchers are Windows only')
+    }
+    const { npm, binPath, install, name } = await setup(t, false, true, 'lab-tool-win')
+    await install([`${name}@1.0.0`])
+    const baseBin = path.join(npm.bin, 'lab-tool')
+    const packageDir = path.join(npm.dir, name)
+    for (const ext of ['', '.cmd', '.ps1']) {
+      const contents = `Node.js launcher${ext}\n`
+      fs.writeFileSync(path.join(packageDir, `lab-tool${ext}`), contents)
+      fs.writeFileSync(`${baseBin}${ext}`, contents)
+    }
+
+    await install([`${name}@2.0.0`])
+
+    t.ok(fs.existsSync(binPath('lab-tool')), 'command is linked again')
+    t.equal(JSON.parse(fs.readFileSync(
+      path.join(packageDir, 'package.json'), 'utf8'
+    )).version, '2.0.0')
+  })
+
+  await t.test('rejects clobbering a shared command without force', async t => {
+    const { npm, binPath, install } = await setup(t, false, false)
+    await install(['lab-tool@1.0.0'])
+    const currentBin = binPath('lab-tool')
+    fs.rmSync(currentBin, { force: true })
+    fs.writeFileSync(currentBin, 'do not clobber')
+
+    await t.rejects(install(['lab-tool@2.0.0']), { code: 'EEXIST' })
+
+    t.equal(fs.readFileSync(currentBin, 'utf8'), 'do not clobber')
+    t.equal(JSON.parse(fs.readFileSync(
+      path.join(npm.dir, 'lab-tool', 'package.json'), 'utf8'
+    )).version, '1.0.0')
+  })
+
+  await t.test('force still clobbers unowned bin files', async t => {
+    const { binPath, install, name } = await setup(t, true, true, 'lab-tool-force')
+    await install([`${name}@1.0.0`])
+    const currentBin = binPath('lab-tool')
+    const oldBin = binPath('lab-old')
+    for (const file of [currentBin, oldBin]) {
+      fs.rmSync(file, { force: true })
+      fs.writeFileSync(file, 'clobber me')
+    }
+
+    await install([`${name}@2.0.0`])
+
+    t.not(fs.readFileSync(currentBin, 'utf8'), 'clobber me')
+    t.notOk(fs.existsSync(oldBin))
   })
 })
 

@@ -7,11 +7,12 @@ const promiseAllRejectLate = require('promise-all-reject-late')
 const runScript = require('@npmcli/run-script')
 const { callLimit: promiseCallLimit } = require('promise-call-limit')
 const { depth: dfwalk } = require('treeverse')
-const { dirname, resolve, relative, join, sep, toNamespacedPath } = require('node:path')
+const { basename, dirname, resolve, relative, join, sep, toNamespacedPath } = require('node:path')
 const { log, time } = require('proc-log')
 const { existsSync, realpathSync } = require('node:fs')
-const { lstat, mkdir, readdir, readlink, rm, symlink } = require('node:fs/promises')
+const { lstat, mkdir, readdir, readFile, readlink, rm, symlink } = require('node:fs/promises')
 const { moveFile } = require('@npmcli/fs')
+const checkBin = require('bin-links/lib/check-bin.js')
 const { subset, intersects } = require('semver')
 const { walkUp } = require('walk-up-path')
 
@@ -27,7 +28,6 @@ const onExit = require('../signal-handling.js')
 const optionalSet = require('../optional-set.js')
 const relpath = require('../relpath.js')
 const { applyPatchToDir, patchIntegrity } = require('../patch.js')
-const { readFile } = require('node:fs/promises')
 const retirePath = require('../retire-path.js')
 const treeCheck = require('../tree-check.js')
 const Shrinkwrap = require('../shrinkwrap.js')
@@ -77,6 +77,107 @@ const strictRollbackError = (failures, cause) => Object.assign(new global.Aggreg
   ...failures.map(failure => `  ${failure.message}: ${failure.cause.message}`),
   'Fix these errors, then run the install again to repair node_modules.',
 ].join('\n'), { cause }), { code: 'EREIFYROLLBACK' })
+
+// Only retire missing bin paths or links into the package during a global
+// install. Other files stay in place so _checkBins can reject a conflict if
+// the new version declares the same command.
+const isInsidePath = (target, parent) => {
+  const targetLower = target.toLowerCase()
+  const parentLower = parent.toLowerCase()
+  return targetLower === parentLower || targetLower.startsWith(parentLower + sep)
+}
+
+const isPackageLauncherCopy = async (target, node) => {
+  const st = await lstat(target).catch(er => {
+    if (er.code === 'ENOENT' || er.code === 'ENOTDIR') {
+      return null
+    }
+    throw er
+  })
+  if (!st) {
+    return true
+  }
+  if (!st.isFile()) {
+    return false
+  }
+  const { bin } = node.package || {}
+  if (!bin) {
+    return false
+  }
+  const targetData = await readFile(target)
+  const binFiles = typeof bin === 'string' ? [bin] : Object.values(bin)
+  for (const binFile of binFiles) {
+    if (typeof binFile !== 'string') {
+      continue
+    }
+    const candidate = resolve(dirname(resolve(node.path, binFile)), basename(target))
+    if (candidate === target) {
+      continue
+    }
+    const candidateData = await readFile(candidate).catch(er => {
+      if (er.code === 'ENOENT' || er.code === 'ENOTDIR' || er.code === 'EISDIR') {
+        return null
+      }
+      throw er
+    })
+    if (candidateData && candidateData.equals(targetData)) {
+      return true
+    }
+  }
+  return false
+}
+
+const isOwnedBinPath = async (target, node) => {
+  const seen = new Set()
+  let current = target
+  let first = true
+  while (!seen.has(current)) {
+    seen.add(current)
+    const st = await lstat(current).catch(er => {
+      if (er.code === 'ENOENT' || er.code === 'ENOTDIR') {
+        return null
+      }
+      throw er
+    })
+    if (!st) {
+      return first
+    }
+    if (!st.isSymbolicLink()) {
+      break
+    }
+    const link = await readlink(current).catch(er => {
+      if (er.code === 'ENOENT' || er.code === 'ENOTDIR') {
+        return null
+      }
+      throw er
+    })
+    if (!link) {
+      return false
+    }
+    const resolved = resolve(dirname(current), link)
+    if (isInsidePath(resolved, node.path)) {
+      return true
+    }
+    current = resolved
+    first = false
+  }
+  return process.platform === 'win32' && await isPackageLauncherCopy(target, node)
+}
+
+const getRetirableBinPaths = async (node) => {
+  const paths = await Promise.all(node.binPaths.map(async path => {
+    try {
+      await checkBin({ bin: path, path: node.path, top: true, global: true, force: false })
+      return path
+    } catch (er) {
+      if (er.code !== 'EEXIST') {
+        throw er
+      }
+    }
+    return await isOwnedBinPath(path, node) ? path : null
+  }))
+  return paths.filter(Boolean)
+}
 
 module.exports = cls => class Reifier extends cls {
   #bundleMissing = new Set() // child nodes we'd EXPECT to be included in a bundle, but aren't
@@ -532,8 +633,8 @@ module.exports = cls => class Reifier extends cls {
   // removed later on in the process.  optionally, also mark them
   // as a retired paths, so that we move them out of the way and
   // replace them when rolling back on failure.
-  [_addNodeToTrashList] (node, retire = false) {
-    const paths = [node.path, ...node.binPaths]
+  [_addNodeToTrashList] (node, retire = false, binPaths = node.binPaths) {
+    const paths = [node.path, ...binPaths]
     const moves = this.#retiredPaths
     log.silly('reify', 'mark', retire ? 'retired' : 'deleted', paths)
     for (const path of paths) {
@@ -549,13 +650,16 @@ module.exports = cls => class Reifier extends cls {
 
   // move aside the shallowest nodes in the tree that have to be
   // changed or removed, so that we can rollback if necessary.
-  [_retireShallowNodes] () {
+  async [_retireShallowNodes] () {
     const timeEnd = time.start('reify:retireShallow')
     const moves = this.#retiredPaths = {}
     for (const diff of this.diff.children) {
       if (diff.action === 'CHANGE' || diff.action === 'REMOVE') {
         // we'll have to clean these up at the end, so add them to the list
-        this[_addNodeToTrashList](diff.actual, true)
+        const binPaths = !this.options.force && diff.actual.globalTop
+          ? await getRetirableBinPaths(diff.actual)
+          : diff.actual.binPaths
+        this[_addNodeToTrashList](diff.actual, true, binPaths)
       }
     }
     log.silly('reify', 'moves', moves)

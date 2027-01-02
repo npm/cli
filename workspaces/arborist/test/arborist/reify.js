@@ -1586,6 +1586,77 @@ t.test('reify from old package-lock with bins', async t => {
   }
 })
 
+t.test('unexpected bin ownership errors are propagated', async t => {
+  const MockedArborist = t.mock('../..', {
+    'bin-links/lib/check-bin.js': async () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' })
+    },
+  })
+  const path = t.testdir()
+  const arb = new MockedArborist({ path, global: true })
+  arb.diff = {
+    children: [{
+      action: 'CHANGE',
+      actual: {
+        path: resolve(path, 'node_modules/pkg'),
+        binPaths: [resolve(path, 'bin/pkg')],
+        globalTop: true,
+      },
+    }],
+  }
+
+  await t.rejects(arb[Symbol.for('retireShallowNodes')](), { code: 'EACCES' })
+})
+
+t.test('retires Windows launcher copies and keeps unrelated files', async t => {
+  const path = t.testdir({
+    prefix: {
+      npm: 'launcher\n',
+      'npm.cmd': 'launcher cmd\n',
+      'npm.ps1': 'someone else\n',
+    },
+    lib: {
+      node_modules: {
+        npm: {
+          bin: {
+            npm: 'launcher\n',
+            'npm.cmd': 'launcher cmd\n',
+            'npm.ps1': 'launcher ps1\n',
+          },
+          'cli.js': '#!/usr/bin/env node\n',
+        },
+      },
+    },
+  })
+  const prefix = resolve(path, 'prefix')
+  const pkg = resolve(path, 'lib/node_modules/npm')
+  const arb = new Arborist({ path, global: true })
+  arb.diff = {
+    children: [{
+      action: 'CHANGE',
+      actual: {
+        path: pkg,
+        package: { bin: { npm: 'bin/cli.js' } },
+        binPaths: ['npm', 'npm.cmd', 'npm.ps1'].map(n => resolve(prefix, n)),
+        globalTop: true,
+      },
+    }],
+  }
+
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  try {
+    await arb[Symbol.for('retireShallowNodes')]()
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+  }
+
+  t.notOk(fs.existsSync(resolve(prefix, 'npm')), 'retired launcher copy')
+  t.notOk(fs.existsSync(resolve(prefix, 'npm.cmd')), 'retired cmd launcher copy')
+  t.equal(fs.readFileSync(resolve(prefix, 'npm.ps1'), 'utf8'), 'someone else\n',
+    'kept unrelated file')
+})
+
 t.test('fail early if bins will conflict', async t => {
   const path = t.testdir({
     lib: {
